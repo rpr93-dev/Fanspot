@@ -60,6 +60,46 @@ function shapeStreamFreeSources(raw: unknown, key: string): StreamSource[] {
 }
 
 /**
+ * Quality label for an embed URL when the provider omits one. StreamFree names
+ * variants "...1080p" / "...540p", so the URL is the only quality hint.
+ */
+function qualityFromUrl(url: string): string {
+  const u = url.toLowerCase()
+  if (/1080|fhd|uhd|\b4k\b/.test(u)) return 'fhd'
+  if (/540|480|\bsd\b|\blow\b/.test(u)) return 'sd'
+  return 'hd'
+}
+
+/**
+ * Current listings carry `additional_sources` (and a single `iframe`) instead
+ * of the old `sources[]` array. Entries may be `{ quality, url }` objects or
+ * bare https URLs, so accept both and fall back to the URL for the quality
+ * label. Only labels matter here — playback resolves through the stream_key.
+ */
+function shapeAdditionalSources(raw: unknown, key: string): StreamSource[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: StreamSource[] = []
+  const push = (quality: string, url: unknown) => {
+    if (typeof url !== 'string' || !url.startsWith('https://')) return
+    const source = (quality.trim() || qualityFromUrl(url)).toLowerCase()
+    if (!source || seen.has(source)) return
+    seen.add(source)
+    out.push({ source, id: key })
+  }
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      push('', item)
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    const { quality, url } = item as { quality?: unknown; url?: unknown }
+    push(typeof quality === 'string' ? quality : '', url)
+  }
+  return out
+}
+
+/**
  * Normalize one StreamFree `/api/v1/streams` entry into the shape the rest of
  * Fanspot uses. Every quality variant points at the same `stream_key`; the
  * embed route resolves that key to the actual https embed URLs.
@@ -70,20 +110,42 @@ export function shapeStreamFreeMatch(m: unknown): StreamMatch | null {
   const key = typeof data.stream_key === 'string' ? data.stream_key : ''
   const title = typeof data.name === 'string' ? data.name : ''
   if (!key || !title) return null
+  const iframe =
+    typeof data.iframe === 'string' && data.iframe.startsWith('https://') ? data.iframe : ''
   const sources = shapeStreamFreeSources(data.sources, key)
+  for (const extra of shapeAdditionalSources(data.additional_sources, key)) {
+    if (!sources.some((s) => s.source === extra.source)) sources.push(extra)
+  }
+  // Current listings expose one `iframe` and no `sources[]`; that single feed
+  // is still playable through the stream_key, so it counts as one source.
+  if (sources.length === 0 && iframe) {
+    sources.push({ source: qualityFromUrl(iframe), id: key })
+  }
   if (sources.length === 0) return null
   const liveSources = shapeStreamFreeSources(data.live_sources, key)
+  // `live_sources` is gone from current listings, which list games that are
+  // already under way; a playable embed is the only liveness signal left.
+  const live = liveSources.length > 0 || iframe !== ''
   return {
     id: key,
     title,
     category: typeof data.category === 'string' ? data.category : '',
     // StreamFree reports match_timestamp in Unix seconds.
     date: typeof data.match_timestamp === 'number' ? data.match_timestamp : 0,
-    popular: liveSources.length > 0,
-    live: liveSources.length > 0,
+    popular: live,
+    live,
     league: typeof data.league === 'string' ? data.league : null,
     poster: typeof data.thumbnail_url === 'string' ? data.thumbnail_url : null,
-    teams: null,
+    // Current listings name both sides in `team1`/`team2`; carry them so hub
+    // resolution does not depend on how the title is worded.
+    teams:
+      typeof (data.team1 as { name?: unknown })?.name === 'string' &&
+      typeof (data.team2 as { name?: unknown })?.name === 'string'
+        ? {
+            away: { name: (data.team1 as { name: string }).name },
+            home: { name: (data.team2 as { name: string }).name },
+          }
+        : null,
     sources,
   }
 }

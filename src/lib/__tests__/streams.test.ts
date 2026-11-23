@@ -153,6 +153,50 @@ describe('shapeStreamFreeMatch', () => {
     })
     expect(m?.sources.map((s) => s.source)).toEqual(['fhd', 'sd'])
   })
+
+  // Current listings (Nov 2026) dropped `sources[]`/`live_sources` and carry a
+  // single `iframe` plus `additional_sources`; every match was being discarded.
+  const current = {
+    id: 'indiana-pacers-vs-new-york-knicks',
+    name: 'Indiana Pacers vs New York Knicks',
+    category: 'basketball',
+    league: 'NBA',
+    stream_key: 'indiana-pacers-vs-new-york-knicks',
+    match_timestamp: 1795395600,
+    is_external: false,
+    thumbnail_url: 'https://streamfree.top/thumbnails/basketball_indiana-pacers-vs-new-york-knicks',
+    iframe: 'https://strmfree.st/embed/basketball/indiana-pacers-vs-new-york-knicks1080p',
+    additional_sources: [],
+    team1: { name: 'Indiana Pacers' },
+    team2: { name: 'New York Knicks' },
+    viewers: 1312,
+  }
+
+  it('accepts a current listing that only carries an iframe', () => {
+    const m = shapeStreamFreeMatch(current)
+    expect(m).toMatchObject({ id: 'indiana-pacers-vs-new-york-knicks', live: true, popular: true })
+    expect(m?.sources).toEqual([{ source: 'fhd', id: 'indiana-pacers-vs-new-york-knicks' }])
+    expect(m?.teams).toEqual({
+      away: { name: 'Indiana Pacers' },
+      home: { name: 'New York Knicks' },
+    })
+  })
+
+  it('reads additional_sources as objects or bare urls, inferring quality', () => {
+    const m = shapeStreamFreeMatch({
+      ...current,
+      additional_sources: [
+        { url: 'https://strmfree.st/embed/basketball/indiana-pacers-vs-new-york-knicks540p' },
+        'https://strmfree.st/embed/basketball/indiana-pacers-vs-new-york-knicks1080p',
+      ],
+    })
+    expect(m?.sources.map((s) => s.source)).toEqual(['sd', 'fhd'])
+  })
+
+  it('rejects a listing with neither sources nor a playable iframe', () => {
+    expect(shapeStreamFreeMatch({ ...current, iframe: undefined })).toBeNull()
+    expect(shapeStreamFreeMatch({ ...current, iframe: 'http://strmfree.st/x' })).toBeNull()
+  })
 })
 
 describe('NFL RedZone', () => {
