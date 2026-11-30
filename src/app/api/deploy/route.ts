@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { spawn } from 'child_process'
-import { chmodSync, copyFileSync, mkdirSync } from 'fs'
+import { chmodSync, copyFileSync, mkdirSync, readFileSync } from 'fs'
 import path from 'path'
 
 /**
@@ -28,6 +28,16 @@ function validSignature(raw: string, header: string, secret: string): boolean {
   const got = Buffer.from(header)
   const want = Buffer.from(expected)
   return got.length === want.length && timingSafeEqual(got, want)
+}
+
+export async function GET() {
+  let deployed: string | null = null
+  try {
+    deployed = readFileSync(path.join(process.cwd(), '.deploy', 'deployed'), 'utf8').trim() || null
+  } catch {
+    // no deploy recorded yet
+  }
+  return NextResponse.json({ ok: true, service: 'fanspot-deploy', deployed })
 }
 
 export async function POST(req: NextRequest) {
