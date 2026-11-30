@@ -453,11 +453,18 @@ export function playerPageHref(sport: SportKey, playerId: string): string {
   return `/${SPORT_SLUGS[sport]}/player/${encodeURIComponent(playerId)}`
 }
 
-/** Static Fanspot team by ESPN abbreviation (box scores, leaders, search). */
+/**
+ * Static Fanspot team by feed abbreviation (box scores, leaders, search, game
+ * headers). Feeds are not consistent — ESPN sends `UTAH` for the Jazz and `GS`
+ * for the Warriors — so this resolves the ESPN alias, then the canonical
+ * Fanspot abbreviation, then the team id before giving up.
+ */
 export function findFanspotTeam(sport: SportKey, espnAbbr: string): (typeof teams)[number] | null {
   const up = espnAbbr.toUpperCase()
   return (
     teams.find((t) => t.sport === sport && getEspnAbbr(t.id, t.abbreviation).toUpperCase() === up) ??
+    teams.find((t) => t.sport === sport && t.abbreviation.toUpperCase() === up) ??
+    teams.find((t) => t.sport === sport && t.id.toUpperCase() === up) ??
     null
   )
 }

@@ -14,20 +14,21 @@ export function ScoreCard({ game, className = 'w-52 sm:w-56 shrink-0' }: { game:
     ? `${game.status.periodLabel} · ${game.status.clock}`
     : game.status.shortDetail || undefined
 
+  // Broadcast names are read, not scanned — let them wrap instead of cutting
+  // off ("NBA TV / ESPN Deportes" is the point of the line).
   const footer =
     game.status.phase === 'pre' ? (
-      <p className="fs-meta truncate">
-        {formatTipoff(game.date)}
-        {game.broadcast ? ` · ${game.broadcast}` : ''}
-      </p>
+      // Kickoff already rides in the status pill; the footer carries only the
+      // broadcast so a card never prints the start time three times.
+      game.broadcast ? <p className="fs-meta leading-snug">{game.broadcast}</p> : null
     ) : isLive && game.broadcast ? (
-      <p className="fs-meta truncate">{game.broadcast}</p>
+      <p className="fs-meta leading-snug">{game.broadcast}</p>
     ) : null
 
   return (
     <GameCard
       href={href}
-      meta={`${game.sport} · ${game.weekText ?? formatTipoff(game.date)}`}
+      meta={game.status.phase === 'live' || !game.weekText ? game.sport : `${game.sport} · ${game.weekText}`}
       phase={game.status.phase as GameCardPhase}
       statusLabel={game.status.phase === 'pre' ? formatTipoff(game.date) : liveLabel}
       away={{

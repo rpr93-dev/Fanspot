@@ -16,6 +16,7 @@ import { ShellToggle } from './ShellToggle'
  * implementations, and the pre-game data cannot diverge.
  */
 export function GameShell({
+  phase = 'live',
   hasStream,
   stream,
   children,
@@ -34,6 +35,8 @@ export function GameShell({
   commandBox?: ReactNode
   commandStats?: ReactNode
   live?: boolean
+  /** Drives which layout is appropriate: the live workspace only serves a live game. */
+  phase?: 'pre' | 'live' | 'final'
   hasStream: boolean
   /**
    * Reports the active shell + workspace mode so the page can react (the v2
@@ -46,6 +49,12 @@ export function GameShell({
   useEffect(() => {
     onShellMode?.({ shell: prefs.shell, mode: prefs.mode })
   }, [prefs.shell, prefs.mode, onShellMode])
+
+  // Pre/final games are data-first: the live workspace (player, split ratios,
+  // "live companion column") only makes sense while a game is being played.
+  if (phase !== 'live') {
+    return <div className="space-y-3">{children}</div>
+  }
 
   return (
     <div className="space-y-3">
@@ -72,7 +81,10 @@ export function GameShell({
             hasStream ? 'grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start' : ''
           }
         >
-          {hasStream && <div className="min-w-0 lg:sticky lg:top-20">{stream}</div>}
+          {/* Kept mounted (hidden) when no listing matched, so the panel can
+              report a listing that appears later and the layout can expand
+              back to two columns. */}
+          <div className={hasStream ? 'min-w-0 lg:sticky lg:top-20' : 'hidden'}>{stream}</div>
           {children}
         </div>
       )}

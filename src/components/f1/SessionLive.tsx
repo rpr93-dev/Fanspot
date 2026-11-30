@@ -2,6 +2,7 @@
 import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { formatLocalDateTime } from '@/lib/f1'
 import type { F1CarState, F1Driver, F1LiveSnapshot } from '@/lib/f1'
 import { F1TrackCanvas } from './F1TrackCanvas'
 import { F1Tower } from './F1Tower'
@@ -13,7 +14,17 @@ import { F1Tower } from './F1Tower'
  * gracefully: with no coordinates/timing it shows a clear "unavailable" note
  * instead of an empty canvas, and a stale banner after repeated failures.
  */
-export function SessionLive({ sessionKey }: { sessionKey?: string }) {
+export function SessionLive({
+  sessionKey,
+  state: stateProp,
+  startsAt,
+}: {
+  sessionKey?: string
+  /** Parent-known session state; the timing feed's own state is the fallback. */
+  state?: 'upcoming' | 'live' | 'final'
+  /** ISO start, shown while the session is upcoming. */
+  startsAt?: string
+}) {
   const [drivers, setDrivers] = useState<F1Driver[]>([])
   const [live, setLive] = useState<F1LiveSnapshot | null>(null)
   const [outline, setOutline] = useState<[number, number][] | null>(null)
@@ -82,13 +93,29 @@ export function SessionLive({ sessionKey }: { sessionKey?: string }) {
   }, [sessionKey])
 
   const cars: F1CarState[] = live?.cars ?? []
-  const state = live?.state ?? 'upcoming'
+  const state = stateProp ?? live?.state ?? 'upcoming'
   const hasMap = !!outline || cars.some((c) => c.x != null)
   const hasTiming = cars.length > 0
 
+  // Before the lights go out there is no timing to show: lead with when the
+  // session starts instead of an empty live tower that promises reconnection.
+  if (state === 'upcoming') {
+    return (
+      <section aria-label="Session schedule" className="fs-panel p-4 sm:p-5">
+        <h3 className="fs-title text-lg mb-1">Upcoming session</h3>
+        <p className="text-sm text-fs-muted">
+          {startsAt
+            ? `Starts ${formatLocalDateTime(startsAt) || startsAt}.`
+            : 'Start time to be confirmed.'}
+        </p>
+        <p className="fs-meta mt-1">Live timing starts when the session goes green.</p>
+      </section>
+    )
+  }
+
   return (
     <div className="space-y-4">
-      {failures >= 3 ? (
+      {state === 'live' && failures >= 3 ? (
         <div
           role="status"
           className="fs-panel p-3 flex flex-wrap items-center justify-between gap-3 text-sm text-fs-gold"
@@ -134,8 +161,8 @@ export function SessionLive({ sessionKey }: { sessionKey?: string }) {
               {live.trackStatus}
             </span>
           ) : null}
-          {live.airTemp != null ? <span className="tabular-nums">{live.airTemp.toFixed(1)}°C air</span> : null}
-          {live.trackTemp != null ? <span className="tabular-nums">{live.trackTemp.toFixed(1)}°C track</span> : null}
+          {typeof live.airTemp === 'number' ? <span className="tabular-nums">{live.airTemp.toFixed(1)}°C air</span> : null}
+          {typeof live.trackTemp === 'number' ? <span className="tabular-nums">{live.trackTemp.toFixed(1)}°C track</span> : null}
         </div>
       ) : null}
 
@@ -145,25 +172,35 @@ export function SessionLive({ sessionKey }: { sessionKey?: string }) {
           <p className="text-xs text-fs-muted-2 mb-3">
             {state === 'live'
               ? 'Every car plotted live — updates every few seconds.'
-              : 'Positions from the last timing frame.'}
+              : live?.state === 'final'
+                ? 'Positions from the final timing frame.'
+                : 'Last recorded positions.'}
           </p>
           {hasMap ? (
             <F1TrackCanvas outline={outline} cars={cars} drivers={drivers} />
           ) : (
             <div className="rounded-lg border border-fs-line bg-white/[0.02] px-4 py-10 text-center">
               <p className="text-sm text-fs-muted">
-                {hasTiming
-                  ? 'Circuit map unavailable for this session.'
-                  : 'Live positions unavailable right now.'}
+                {state === 'final'
+                  ? 'Final classification isn’t available yet.'
+                  : hasTiming
+                    ? 'Circuit map unavailable for this session.'
+                    : 'Live positions unavailable right now.'}
               </p>
-              <p className="fs-meta mt-1">Timing feed reconnects automatically.</p>
+              {state === 'live' ? (
+                <p className="fs-meta mt-1">Timing feed reconnects automatically.</p>
+              ) : null}
             </div>
           )}
         </section>
 
         <section aria-label="Positions" className="fs-panel overflow-hidden">
           <h3 className="fs-title text-lg px-3 pt-4 pb-1">
-            {state === 'final' ? 'Classification' : 'Positions'}
+            {state === 'final'
+              ? live?.state === 'final'
+                ? 'Final classification'
+                : 'Last recorded positions'
+              : 'Positions'}
           </h3>
           {hasTiming || state === 'final' ? (
             <F1Tower cars={cars} drivers={drivers} gameFinal={state === 'final'} />

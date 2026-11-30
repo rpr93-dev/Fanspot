@@ -153,7 +153,9 @@ export function F1Tower({
         })}
         {cars.length === 0 ? (
           <li className="px-3 py-4 text-sm text-fs-muted-2">
-            No timing data yet — cars haven&apos;t hit the track.
+            {gameFinal
+              ? 'Final classification isn’t available yet.'
+              : 'No timing data yet — cars haven’t hit the track.'}
           </li>
         ) : null}
       </ol>

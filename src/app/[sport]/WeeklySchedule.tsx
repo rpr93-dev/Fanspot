@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { dispScore, isFinalGame, isLiveGame, isPrimetime } from '@/lib/scheduleWeek'
 import { GameCard, type GameCardPhase } from '@/components/scoreboard/GameCard'
+import { EmptyState, ErrorState } from '@/components/feedback'
 
 interface GameEvent {
   id: string
@@ -77,6 +78,9 @@ export default function WeeklySchedule({
   const primetimeGames = allGames.filter((g) => isPrimetime(g.date))
   const displayGames = view === 'all' ? allGames : primetimeGames
   const liveCount = allGames.filter(isLiveGame).length
+  // Until the week lands, a count of 0 is "unknown", not "no games" — the
+  // first paint used to read as an empty slate.
+  const countsPending = loading && !events
 
   return (
     <div className="mb-10">
@@ -129,7 +133,7 @@ export default function WeeklySchedule({
               : 'bg-white/5 text-fs-muted hover:bg-white/10 hover:text-fs-text'
           }`}
         >
-          All Games ({allGames.length})
+          {countsPending ? 'All Games' : `All Games (${allGames.length})`}
         </Link>
         <Link
           href={`/nfl?week=${week}&view=primetime`}
@@ -139,7 +143,7 @@ export default function WeeklySchedule({
               : 'bg-white/5 text-fs-muted hover:bg-white/10 hover:text-fs-text'
           }`}
         >
-          Primetime ({primetimeGames.length})
+          {countsPending ? 'Primetime' : `Primetime (${primetimeGames.length})`}
         </Link>
       </div>
 
@@ -150,9 +154,7 @@ export default function WeeklySchedule({
           ))}
         </div>
       ) : error && !events ? (
-        <div className="fs-panel p-6 text-center">
-          <p className="text-fs-red">Couldn&rsquo;t load the schedule: {error}</p>
-        </div>
+        <ErrorState message={`Couldn't load the schedule: ${error}`} onRetry={() => void load()} />
       ) : displayGames.length ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {displayGames.map((game) => {
@@ -204,11 +206,10 @@ export default function WeeklySchedule({
           })}
         </div>
       ) : (
-        <div className="fs-panel p-6 text-center">
-          <p className="text-fs-muted">
-            {view === 'primetime' ? 'No primetime games this week.' : `No games found for Week ${week}.`}
-          </p>
-        </div>
+        <EmptyState
+          title={view === 'primetime' ? 'No primetime games this week.' : `No games found for Week ${week}.`}
+          hint="Try another week or switch back to All Games."
+        />
       )}
     </div>
   )

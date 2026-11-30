@@ -3,7 +3,7 @@ import { apiFetch } from '@/lib/api-base'
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { sessionState } from '@/lib/f1'
+import { sessionSlug, sessionState } from '@/lib/f1'
 
 export interface F1SessionItem {
   id: string
@@ -138,7 +138,7 @@ export function F1SessionCard({ session, className }: { session: F1SessionItem; 
   const when = live ? 'LIVE' : Number.isFinite(ms) && ms > 0 ? countdown(ms) : 'Soon'
   return (
     <Link
-      href={`/f1/round/${session.round}`}
+      href={`/f1/round/${session.round}?session=${sessionSlug(session.name)}`}
       prefetch={false}
       aria-label={`${session.name} at the ${session.grandPrix}`}
       className={`fs-panel flex items-center gap-3 p-3 transition hover:brightness-125 ${className ?? ''}`}

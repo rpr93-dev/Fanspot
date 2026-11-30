@@ -16,6 +16,7 @@ import { HorizontalRail } from '@/components/HorizontalRail'
 import { useF1Sessions, F1SessionCard } from '@/components/f1/F1SessionsBoard'
 import { RedzoneCard } from '@/components/streams/RedzoneBoard'
 import { SectionHeader, EmptyState, ErrorState } from '@/components/feedback'
+import { groupUpcomingByDay } from '@/lib/upcoming'
 
 /**
  * "What's happening" snapshot: Live Now / Upcoming / Recent Finals from a
@@ -30,7 +31,6 @@ export function DaySnapshot() {
   // ESPN team-sport board, so they're surfaced here in Live Now + Upcoming.
   const f1 = useF1Sessions()
   const f1Live = (f1 ?? []).filter((s) => s.state === 'live')
-  const f1Upcoming = (f1 ?? []).filter((s) => s.state === 'upcoming').slice(0, 3)
 
   const load = useCallback(async () => {
     try {
@@ -69,7 +69,10 @@ export function DaySnapshot() {
   }
 
   const live = relevanceSort(games.filter((g) => g.status.phase === 'live'), boost)
-  const upcoming = relevanceSort(games.filter((g) => g.status.phase === 'pre'), boost).slice(0, 6)
+  const upcoming = relevanceSort(games.filter((g) => g.status.phase === 'pre'), boost)
+  // One chronological list across sports: F1 sessions interleave with games by
+  // local start time and carry date labels that match their own day.
+  const upcomingDays = groupUpcomingByDay(upcoming, f1 ?? [])
   // F1 races are covered by the session countdown below, not the Finals rail.
   const finals = relevanceSort(games.filter((g) => g.status.phase === 'final' && g.sport !== 'F1'), boost).slice(0, 6)
 
@@ -85,7 +88,7 @@ export function DaySnapshot() {
         ))}
       </div>
     ) : (
-      <HorizontalRail ariaLabel={label}>
+      <HorizontalRail ariaLabel={label} navLabel={label.toLowerCase()}>
         {list.map((g) => (
           <div key={`${g.sport}:${g.id}`} role="listitem">
             <ScoreCard game={g} />
@@ -123,7 +126,7 @@ export function DaySnapshot() {
 
       <section aria-label="Upcoming">
         <SectionHeader
-          eyebrow="Later today"
+          eyebrow="Next up"
           title="Upcoming"
           action={
             <Link href="/scores" className="fs-meta hover:text-fs-text">
@@ -131,14 +134,26 @@ export function DaySnapshot() {
             </Link>
           }
         />
-        {f1Upcoming.length > 0 ? (
-          <div className="flex flex-wrap gap-3 mb-3">
-            {f1Upcoming.map((s) => (
-              <F1SessionCard key={s.id} session={s} className="w-full" />
-            ))}
-          </div>
-        ) : null}
-        {rail(upcoming, 'No more games today.', 'Upcoming today', true)}
+        {upcomingDays.length === 0 ? (
+          <EmptyState title="No upcoming games or sessions." />
+        ) : (
+          upcomingDays.map((day) => (
+            <div key={day.key} className="mb-4 last:mb-0">
+              <p className="fs-mono text-[11px] uppercase tracking-[0.14em] text-fs-muted-2 mb-2">
+                {day.label}
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {day.items.map((item) =>
+                  item.kind === 'f1' ? (
+                    <F1SessionCard key={`f1:${item.session.id}`} session={item.session} className="w-full" />
+                  ) : (
+                    <ScoreCard key={`${item.game.sport}:${item.game.id}`} game={item.game} />
+                  ),
+                )}
+              </div>
+            </div>
+          ))
+        )}
       </section>
 
       <section aria-label="Recent finals">

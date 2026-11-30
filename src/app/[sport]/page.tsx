@@ -125,7 +125,7 @@ export default async function SportPage({
         <div className="space-y-14">
           <section id="schedule" aria-label="Schedule" className="scroll-mt-20">
             <SectionHeader
-              eyebrow={sportKey === 'NFL' ? 'This week' : 'On the board'}
+              eyebrow={sportKey === 'NFL' ? 'Week by week' : 'On the board'}
               title={sportKey === 'NFL' ? 'Weekly Schedule' : 'Scores & Schedule'}
               description={copy.schedule}
               tint={theme.accent}

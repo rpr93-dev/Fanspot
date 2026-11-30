@@ -19,6 +19,7 @@ import {
   isRedzoneWindow,
   easternTimeParts,
   pickActiveEmbed,
+  isApplePlaybackDevice,
 } from '../streams'
 
 const VGK_ANA = {
@@ -349,6 +350,33 @@ describe('f1SessionScore', () => {
     expect(f1SessionScore('Bahrain Practice 1', 'Practice 3')).toBe(1)
     expect(f1SessionScore('Bahrain Practice', 'Practice 3')).toBe(1)
     expect(f1SessionScore('Singapore Grand Prix - Race', 'Qualifying')).toBe(0)
+  })
+})
+
+describe('isApplePlaybackDevice', () => {
+  const SAFARI_MAC =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+  const CHROME_MAC =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
+
+  it('detects iPhones and iPads (including iPadOS MacIntel)', () => {
+    expect(isApplePlaybackDevice('', 'iPhone', 5)).toBe(true)
+    expect(isApplePlaybackDevice('', 'MacIntel', 5)).toBe(true)
+  })
+
+  it('detects macOS Safari but not Chromium on a Mac', () => {
+    expect(isApplePlaybackDevice(SAFARI_MAC, 'MacIntel', 0)).toBe(true)
+    expect(isApplePlaybackDevice(CHROME_MAC, 'MacIntel', 0)).toBe(false)
+  })
+
+  it('rejects non-Apple platforms', () => {
+    expect(
+      isApplePlaybackDevice(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
+        'Win32',
+        0,
+      ),
+    ).toBe(false)
   })
 })
 

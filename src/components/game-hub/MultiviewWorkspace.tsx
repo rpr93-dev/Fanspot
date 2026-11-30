@@ -100,7 +100,7 @@ export function MultiviewWorkspace({
 
   const chip = 'fs-chip'
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
       <div role="group" aria-label="Multiview layout" className="inline-flex items-center gap-1 p-1 rounded-full border border-fs-line bg-fs-panel/60">
         {MULTIVIEW_LAYOUTS.map((l) => (
           <button
@@ -315,7 +315,7 @@ export function MultiviewWorkspace({
           <ActiveGameStats slot={activeSlot} game={gamesView[slotKey(activeSlot)] ?? null} />
         </section>
       )}
-      <MultiviewPicker slots={slots} onAdd={onAdd} />
+      <MultiviewPicker slots={slots} onAdd={onAdd} liveGames={gamesView} />
     </div>
   )
 
@@ -335,7 +335,7 @@ export function MultiviewWorkspace({
       {slots.length === 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:items-start">
           {board}
-          <MultiviewPicker slots={slots} onAdd={onAdd} />
+          <MultiviewPicker slots={slots} onAdd={onAdd} liveGames={gamesView} />
         </div>
       ) : (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)] xl:items-start">

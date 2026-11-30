@@ -20,7 +20,7 @@ export function SectionHeader({
 }) {
   return (
     <div id={id} className="mb-5 scroll-mt-20">
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex gap-3 min-w-0">
           <span
             aria-hidden="true"
@@ -39,7 +39,7 @@ export function SectionHeader({
             )}
           </div>
         </div>
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="min-w-0 max-w-full">{action}</div>}
       </div>
     </div>
   )

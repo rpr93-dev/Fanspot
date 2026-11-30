@@ -184,6 +184,26 @@ export function pickActiveEmbed(
   return previous || autoplay ? first : null
 }
 
+/**
+ * Apple device that can hand media to AirPlay. iPadOS reports `MacIntel`
+ * (distinguished by touch points); macOS Safari is detected from the UA.
+ * Chromium/Firefox on a Mac are excluded — they cannot AirPlay web video.
+ * Used for the AirPlay limitation note beside the embedded player.
+ */
+export function isApplePlaybackDevice(
+  ua: string,
+  platform: string,
+  maxTouchPoints: number,
+): boolean {
+  const iOS =
+    /iPad|iPhone|iPod/.test(platform) || (platform === 'MacIntel' && maxTouchPoints > 1)
+  const macSafari =
+    /Macintosh/.test(ua) &&
+    /Safari/.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS/.test(ua)
+  return iOS || macSafari
+}
+
 /** Minimal scoreboard-game shape for hub resolution. */
 export interface HubGame {
   id: string

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
+import { getCached, setCachedChecked, isCachedFresh } from '@/lib/cache/cacheService'
 import { isValidStreamSource, isValidStreamId, type StreamOption } from '@/lib/streams'
 
 /**
@@ -51,8 +51,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const key = `streams:embed:${source}:${id}`
   const cached = getCached<StreamOption[]>(key)
-  if (cached && isFresh(cached.ts, TTL_MS)) {
-    return NextResponse.json({ streams: cached.data, cached: true })
+  // Empty resolutions are negative entries (15s) so a feed that comes up right
+  // after the first try is picked up on the next retry, not a minute later.
+  if (isCachedFresh(cached, TTL_MS)) {
+    return NextResponse.json({ streams: cached!.data, cached: true })
   }
 
   try {
@@ -81,7 +83,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const streams = [...all.filter((o) => o.source === source), ...all.filter((o) => o.source !== source)]
       .slice(0, 24)
       .map((o, i) => ({ ...o, streamNo: i + 1 }))
-    setCached(key, streams)
+    setCachedChecked(key, streams)
     return NextResponse.json({ streams, cached: false })
   } catch (err) {
     return NextResponse.json(

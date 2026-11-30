@@ -157,7 +157,7 @@ describe('GameStatsSection', () => {
       <GameStatsSection
         away={completedAway}
         home={completedHome}
-        status={completedStatus}
+        status={{ state: 'in', completed: false, detail: '0:17 - 2nd Quarter', shortDetail: '0:17 - 2nd' }}
         sport="NFL"
         lastPlay={{
           text: 'G.Holani up the middle to SEA 26 for 4 yards (C.Barmore).',
@@ -194,7 +194,7 @@ describe('GameStatsSection', () => {
       <GameStatsSection
         away={completedAway}
         home={completedHome}
-        status={completedStatus}
+        status={{ state: 'in', completed: false, detail: '3:06 - 3rd Quarter', shortDetail: '3:06 - 3rd' }}
         sport="NFL"
         lastPlay={{
           text: 'D.Maye pass short left to R.Stevenson pushed ob at NE 44 for 17 yards (E.Jones).',
@@ -213,6 +213,34 @@ describe('GameStatsSection', () => {
     expect(html).toContain('Ball at NE 27')
     // Ball sits 100-73 = 27% from the possessing team's own goal (left).
     expect(html).toContain('left:27%')
+  })
+
+  it('final game replaces the field widget with a result summary', () => {
+    const html = renderToStaticMarkup(
+      <GameStatsSection
+        away={completedAway}
+        home={completedHome}
+        status={completedStatus}
+        sport="NFL"
+        lastPlay={{
+          text: 'D.Maye pass short left to R.Stevenson pushed ob at NE 44 for 17 yards (E.Jones).',
+          period: 4,
+          clock: '0:00',
+          scoringPlay: false,
+          down: 1,
+          distance: 15,
+          possessionAbbr: 'NE',
+          yardLine: 73,
+          spot: 'NE 27',
+        }}
+      />,
+    )
+    // The last play stays in the log, but no possession/red-zone widget.
+    expect(html).toContain('Last play')
+    expect(html).toContain('D.Maye pass short left')
+    expect(html).not.toContain('Ball at NE 27')
+    expect(html).not.toContain('RED ZONE')
+    expect(html).toContain('TB 23 – 20 ATL')
   })
 
   it('missing stats on one side render a dash, never blank/broken', () => {

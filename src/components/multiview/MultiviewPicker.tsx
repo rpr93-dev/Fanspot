@@ -26,9 +26,17 @@ import {
 export function MultiviewPicker({
   slots,
   onAdd,
+  liveGames,
 }: {
   slots: MultiviewSlot[]
   onAdd: (slot: MultiviewSlot) => void
+  /**
+   * Live state the wall's tiles already polled, keyed by slotKey. A game that
+   * is on the wall must quote the SAME score, period and clock as its tile and
+   * the stats panel, so this board defers to that one source instead of
+   * showing its own (older) snapshot of the same game.
+   */
+  liveGames?: Record<string, NormalizedGame>
 }) {
   const [games, setGames] = useState<NormalizedGame[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -130,33 +138,42 @@ export function MultiviewPicker({
             if (g.sport === 'F1') return null
             const key = slotKey(slot)
             const added = selected.has(key)
+            const shown = (added ? liveGames?.[key] : undefined) ?? g
+            const clock = `${shown.status.periodLabel ?? ''} ${shown.status.clock ?? ''}`.trim()
             const status =
-              g.status.phase === 'live'
-                ? `${g.status.periodLabel ?? ''} ${g.status.clock ?? ''}`.trim() || 'LIVE'
-                : g.status.phase === 'final'
+              shown.status.phase === 'live'
+                ? (shown.status.shortDetail ?? clock) || 'LIVE'
+                : shown.status.phase === 'final'
                   ? 'Final'
-                  : formatTipoff(g.date)
+                  : formatTipoff(shown.date)
             return (
               <li key={key}>
                 <button
                   type="button"
                   aria-pressed={added}
-                  disabled={(full && !added) || added}
+                  disabled={(full && !added) || added || shown.status.phase === 'final'}
+                  title={
+                    shown.status.phase === 'final'
+                      ? 'Final games are results, not watch tiles — open the game for the result.'
+                      : undefined
+                  }
                   onClick={() => onAdd(slot)}
                   className={`fs-chip w-full justify-between !py-2 ${added ? 'fs-chip-active' : ''}`}
                 >
                   <span className="min-w-0 text-left">
                     <span className="block truncate font-semibold">
-                      {g.away.abbr} @ {g.home.abbr}
+                      {shown.away.abbr} @ {shown.home.abbr}
                     </span>
                     <span className="fs-meta block truncate">
-                      {g.sport} · {status}
-                      {g.status.phase !== 'pre' && (g.away.scoreDisplay || g.home.scoreDisplay)
-                        ? ` · ${g.away.scoreDisplay || '–'}–${g.home.scoreDisplay || '–'}`
+                      {shown.sport} · {status}
+                      {shown.status.phase !== 'pre' && (shown.away.scoreDisplay || shown.home.scoreDisplay)
+                        ? ` · ${shown.away.scoreDisplay || '–'}–${shown.home.scoreDisplay || '–'}`
                         : ''}
                     </span>
                   </span>
-                  <span className="fs-meta shrink-0 pl-2">{added ? '✓ added' : g.status.phase === 'live' ? '● live' : '+'}</span>
+                  <span className="fs-meta shrink-0 pl-2">
+                    {added ? '✓ added' : shown.status.phase === 'final' ? 'Final' : shown.status.phase === 'live' ? '● live' : '+'}
+                  </span>
                 </button>
               </li>
             )

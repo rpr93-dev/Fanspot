@@ -3,11 +3,12 @@ import { apiFetch } from '@/lib/api-base'
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { teams } from '@/data/teams'
 import { F1Badge } from './F1Badge'
 import { SessionLive } from './SessionLive'
 import { F1StreamPanel } from '@/components/streams/F1StreamPanel'
-import { sessionState } from '@/lib/f1'
+import { formatGap, formatLocalDate, formatLocalDateTime, sessionSlug, sessionState } from '@/lib/f1'
 import { f1WeekTokens } from '@/lib/streams'
 import { ErrorState } from '@/components/feedback'
 
@@ -30,7 +31,7 @@ interface WeekendSession {
     driverNumber: number
     laps: number | null
     points: number | null
-    gapToLeader: string | number | null
+    gapToLeader: string | number | (string | number | null)[] | null
     dnf: boolean
     dns: boolean
     dsq: boolean
@@ -63,11 +64,7 @@ function sessionRank(name: string): number {
 }
 
 function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-  } catch {
-    return iso
-  }
+  return formatLocalDateTime(iso) || iso
 }
 
 /**
@@ -78,7 +75,17 @@ function fmtDate(iso: string): string {
  * session tabs fall back to Jolpica's practice/qualifying/race schedule so the
  * weekend — and its stream — still come up.
  */
-export function WeekendView({ round, season }: { round: string; season?: string }) {
+export function WeekendView({
+  round,
+  season,
+  initialSession,
+}: {
+  round: string
+  season?: string
+  /** `?session=qualifying` — the session a card deep-linked to. */
+  initialSession?: string
+}) {
+  const router = useRouter()
   const [data, setData] = useState<WeekendData | null>(null)
   const [error, setError] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
@@ -129,6 +136,9 @@ export function WeekendView({ round, season }: { round: string; season?: string 
     [baseSessions],
   )
 
+  // A deep link (`?session=qualifying`) wins over the live/race default, so a
+  // session card opens its own session instead of the Race tab.
+  const linkedSlug = (initialSession ?? '').trim().toLowerCase()
   useEffect(() => {
     if (ordered.length === 0) {
       setActiveKey(null)
@@ -136,12 +146,21 @@ export function WeekendView({ round, season }: { round: string; season?: string 
     }
     setActiveKey((prev) => {
       if (prev != null && ordered.some((s) => s.key === prev)) return prev
+      const linked = linkedSlug ? ordered.find((s) => sessionSlug(s.name) === linkedSlug) : undefined
       const live = ordered.find((s) => s.state === 'live')
       const race = ordered.find((s) => s.name === 'Race')
       const lastFinal = [...ordered].reverse().find((s) => s.state === 'final')
-      return (live ?? race ?? lastFinal ?? ordered[0]).key
+      return (linked ?? live ?? race ?? lastFinal ?? ordered[0]).key
     })
-  }, [ordered])
+  }, [ordered, linkedSlug])
+
+  /** Select a session and keep it in the URL, so a reload reopens it. */
+  const selectSession = (key: number) => {
+    setActiveKey(key)
+    const picked = ordered.find((s) => s.key === key)
+    if (!picked) return
+    router.replace(`/f1/round/${round}?session=${sessionSlug(picked.name)}`, { scroll: false })
+  }
 
   const activeRaw = ordered.find((s) => s.key === activeKey) ?? null
   const active = useMemo(() => {
@@ -211,6 +230,16 @@ export function WeekendView({ round, season }: { round: string; season?: string 
   const title = data.race?.name ?? data.meeting?.name ?? `Round ${round}`
   const nLive = ordered.filter((s) => s.state === 'live').length
   const nFinal = ordered.filter((s) => s.state === 'final').length
+  // The race's own start in the reader's timezone. The hero used to print the
+  // feed's raw UTC stamp ("2026-11-22 · 04:00:00Z") while the session list
+  // beside it showed "Sat, Nov 21, 11:00 PM" for the same moment.
+  const raceStartLabel = data.race
+    ? data.race.time
+      ? formatLocalDateTime(
+          data.race.time.includes('T') ? data.race.time : `${data.race.date}T${data.race.time}`,
+        )
+      : formatLocalDate(`${data.race.date}T12:00:00`)
+    : ''
   const weekTokens = f1WeekTokens([
     data.race?.name,
     data.race?.circuit,
@@ -251,7 +280,7 @@ export function WeekendView({ round, season }: { round: string; season?: string 
             {[data.race?.circuit ?? data.meeting?.circuit, data.race?.locality ?? data.meeting?.location, data.race?.country ?? data.meeting?.country].filter(Boolean).join(' · ')}
           </p>
           <p className="fs-mono text-xs text-fs-muted mt-1 tabular-nums">
-            {data.race ? `${data.race.date}${data.race.time ? ` · ${data.race.time}` : ''} · ` : ''}
+            {raceStartLabel ? `${raceStartLabel} · ` : ''}
             {ordered.length > 0 ? `${ordered.length} sessions${nFinal > 0 ? ` · ${nFinal} final` : ''}` : 'Date TBC'}
           </p>
         </div>
@@ -260,7 +289,7 @@ export function WeekendView({ round, season }: { round: string; season?: string 
       {/* Two-column hub: stream | session data */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start">
         <div className="min-w-0 lg:sticky lg:top-20">
-          <F1StreamPanel weekTokens={weekTokens} activeSession={active?.name} />
+          <F1StreamPanel weekTokens={weekTokens} activeSession={active?.name} state={active?.state} />
         </div>
 
         <div className="min-w-0 space-y-4">
@@ -283,7 +312,7 @@ export function WeekendView({ round, season }: { round: string; season?: string 
                       aria-controls="weekend-session-panel"
                       aria-selected={isActive}
                       tabIndex={isActive ? 0 : -1}
-                      onClick={() => setActiveKey(s.key)}
+                      onClick={() => selectSession(s.key)}
                       onKeyDown={(e) => {
                         const last = ordered.length - 1
                         let next = -1
@@ -293,7 +322,7 @@ export function WeekendView({ round, season }: { round: string; season?: string 
                         else if (e.key === 'End') next = last
                         if (next >= 0) {
                           e.preventDefault()
-                          setActiveKey(ordered[next].key)
+                          selectSession(ordered[next].key)
                           requestAnimationFrame(() => document.getElementById(`weekend-tab-${ordered[next].key}`)?.focus())
                         }
                       }}
@@ -337,7 +366,7 @@ function SessionPanel({
   const rows = [...(session.result ?? [])].sort((a, b) => (Number(a.position) || 999) - (Number(b.position) || 999))
   // Embed the live map for sessions we can key (OpenF1) or that are live now
   // (the bridge reports the live session regardless of key).
-  const showLive = session.key >= 0 || session.state === 'live'
+  const showLive = session.state === 'live'
   return (
     <section aria-label={session.name} className="fs-panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-3 px-4 sm:px-5 pt-4 pb-2">
@@ -359,12 +388,20 @@ function SessionPanel({
 
       {showLive ? (
         <div className="px-4 sm:px-5 pb-4">
-          <SessionLive sessionKey={session.key >= 0 ? String(session.key) : undefined} />
+          <SessionLive
+            sessionKey={session.key >= 0 ? String(session.key) : undefined}
+            state={session.state}
+            startsAt={session.dateStart}
+          />
         </div>
       ) : null}
 
       {rows.length > 0 ? (
-        <div className="fs-scroll-x border-t border-fs-line">
+        <div className="border-t border-fs-line">
+          <p className="fs-meta px-4 sm:px-5 pt-3">
+            {session.state === 'final' ? 'Final classification' : 'Classification'}
+          </p>
+          <div className="fs-scroll-x">
           <table className="w-full text-sm">
             <thead>
               <tr className="fs-meta !text-[10px] text-left border-b border-fs-line">
@@ -423,7 +460,7 @@ function SessionPanel({
                       )}
                     </td>
                     <td className="py-2 pr-2 text-right fs-mono text-xs text-fs-muted tabular-nums whitespace-nowrap">
-                      {typeof r.gapToLeader === 'number' ? (r.gapToLeader === 0 ? 'LEADER' : `+${r.gapToLeader.toFixed(3)}`) : (r.gapToLeader ?? '–')}
+                      {formatGap(r.gapToLeader)}
                     </td>
                     <td className="py-2 pl-2 pr-4 sm:pr-5 text-right fs-mono text-xs font-bold tabular-nums">
                       {r.points != null && Number(r.points) > 0 ? <span className="text-fs-gold">{r.points}</span> : <span className="text-fs-muted-2 font-normal">–</span>}
@@ -433,10 +470,15 @@ function SessionPanel({
               })}
             </tbody>
           </table>
+          </div>
         </div>
-      ) : rows.length === 0 && !showLive ? (
+      ) : rows.length === 0 ? (
         <p className="px-4 sm:px-5 pb-5 text-sm text-fs-muted-2">
-          {session.state === 'upcoming' ? 'Lights out ' + fmtDate(session.dateStart) + '.' : 'Timing data pending for this session.'}
+          {session.state === 'upcoming'
+            ? `Lights out ${fmtDate(session.dateStart)}. Live timing opens at the session start.`
+            : session.state === 'final'
+              ? 'Final classification isn’t available yet.'
+              : 'Timing data pending for this session.'}
         </p>
       ) : null}
     </section>

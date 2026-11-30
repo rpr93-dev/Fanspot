@@ -7,6 +7,7 @@ import { SessionLive } from './SessionLive'
 import { F1StreamPanel } from '@/components/streams/F1StreamPanel'
 import { f1WeekTokens } from '@/lib/streams'
 import { ErrorState } from '@/components/feedback'
+import { formatLocalDateTime } from '@/lib/f1'
 
 interface SessionInfo {
   key: number
@@ -20,18 +21,9 @@ interface SessionInfo {
   state: 'upcoming' | 'live' | 'final'
 }
 
+// One local format across F1 surfaces (weekend hub, race center, session cards).
 function fmtDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString('en-US', {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
+  return formatLocalDateTime(iso) || iso
 }
 
 /**
@@ -121,11 +113,15 @@ export function RaceView({ sessionKey, teamColor = '#E10600' }: { sessionKey?: s
       {/* Two-column hub: stream | live session data */}
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start">
         <div className="min-w-0 lg:sticky lg:top-20">
-          <F1StreamPanel weekTokens={weekTokens} activeSession={session?.name} />
+          <F1StreamPanel weekTokens={weekTokens} activeSession={session?.name} state={state} />
         </div>
 
         <div className="min-w-0">
-          <SessionLive sessionKey={sessionKey ?? (session?.key != null ? String(session.key) : undefined)} />
+          <SessionLive
+            sessionKey={sessionKey ?? (session?.key != null ? String(session.key) : undefined)}
+            state={state}
+            startsAt={session?.dateStart}
+          />
         </div>
       </div>
 

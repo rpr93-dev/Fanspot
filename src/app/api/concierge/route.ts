@@ -10,9 +10,11 @@ import { checkRateLimit } from '@/lib/rate-limit'
 const PAGE_TYPES = ['team', 'next-game', 'past-game'] as const
 const STYLES = ['Normal', 'Stephen A. Smith', 'Nick Wright', 'Skip Bayless', 'Pat McAfee', 'Bill Simmons'] as const
 
-export const MAX_CUSTOM_QUESTION = 500
-export const MAX_FOCUS_AREAS = 20
-export const MAX_FOCUS_AREA_LEN = 100
+// Route modules may only export HTTP handlers and route config, so these stay
+// module-local (they were exported, which broke `next build` type checking).
+const MAX_CUSTOM_QUESTION = 500
+const MAX_FOCUS_AREAS = 20
+const MAX_FOCUS_AREA_LEN = 100
 
 function hashQuestion(q: string): string {
   return createHash('sha256').update(q).digest('hex').slice(0, 32)

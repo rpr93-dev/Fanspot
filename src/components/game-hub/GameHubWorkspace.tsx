@@ -126,7 +126,13 @@ export function GameHubWorkspace({
       </div>
     </ResizableSplit>
   ) : (
-    <div>{column}</div>
+    // No stream listed: the statistics take the whole stage. The stream panel
+    // stays mounted (display:none) so a listing that appears later can expand
+    // the layout back without a reload.
+    <div className="min-w-0 space-y-3">
+      <StreamDock hidden>{stream}</StreamDock>
+      <div className="min-w-0">{column}</div>
+    </div>
   )
 
   return (

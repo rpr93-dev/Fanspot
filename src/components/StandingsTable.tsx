@@ -30,6 +30,7 @@ const COLUMN_HELP: Record<string, string> = {
   PA: 'Points against (allowed)',
   GF: 'Goals for',
   GA: 'Goals against',
+  GD: 'Goal differential (goals for minus goals against)',
   PTS: 'Points',
   GP: 'Games played',
   L10: 'Record over the last ten games',

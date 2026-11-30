@@ -99,15 +99,21 @@ export function formatDownDistance(down: number | null, distance: number | null)
 }
 
 /** "Q2 · 0:17 · 2nd & 7 · SEA ball" — null when nothing contextual is known. */
-export function formatLastPlayMeta(play: LastPlay, periodPrefix = 'Q'): string | null {
+export function formatLastPlayMeta(
+  play: LastPlay,
+  periodPrefix = 'Q',
+  includeContext = true,
+): string | null {
   const parts: string[] = []
   if (play.period != null) {
     parts.push(`${periodPrefix}${play.period}${play.clock ? ` · ${play.clock}` : ''}`)
   } else if (play.clock) {
     parts.push(play.clock)
   }
-  const dd = formatDownDistance(play.down, play.distance)
+  // After the final whistle, down/distance/possession describe a drive that
+  // no longer exists — the result summary carries that context instead.
+  const dd = includeContext ? formatDownDistance(play.down, play.distance) : null
   if (dd) parts.push(dd)
-  if (play.possessionAbbr) parts.push(`${play.possessionAbbr} ball`)
+  if (includeContext && play.possessionAbbr) parts.push(`${play.possessionAbbr} ball`)
   return parts.length > 0 ? parts.join(' · ') : null
 }

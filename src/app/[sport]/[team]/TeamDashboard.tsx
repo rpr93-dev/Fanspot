@@ -381,7 +381,7 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
     setScraperLoading(true)
     setScraperError(null)
 
-    apiFetch('/api/scraper', {
+    apiFetch('/api/dk-props', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -398,7 +398,9 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
       })
       .then((json) => {
         if (cancelled) return
-        setScraperData(json.results)
+        // Normalize to the panel's shape: the book map under `.results`
+        // (matches the Docker scraper's inner `results` block).
+        setScraperData({ results: json.results ?? {}, totalProps: json.totalProps ?? 0, scrapeTime: json.scrapedAt, source: json.source ?? null })
         setHasAutoScraped(true)
       })
       .catch((err) => {
@@ -601,23 +603,39 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
         )}
 
         <div className="hidden md:grid md:grid-cols-12 gap-5 mb-5 items-stretch">
-            <div className={`md:col-span-7 min-w-0 fs-panel p-5 sm:p-6 ${data?.upcoming?.eventId ? 'hover-card cursor-pointer group' : ''}`}
-              style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}26`, '--card-color': team.colors.primary } as React.CSSProperties}
-              role="button"
-              tabIndex={0}
-              aria-label="Open next game details"
-              onClick={openNextGameCard}
-              onKeyDown={keyActivate(openNextGameCard)}>
+            <div className={`md:col-span-7 min-w-0 fs-panel p-5 sm:p-6 ${data?.upcoming?.eventId ? 'hover-card group' : ''}`}
+              style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}26`, '--card-color': team.colors.primary } as React.CSSProperties}>
               <div className="flex items-center justify-between gap-3 mb-4">
                 <h2 className="fs-eyebrow" style={{ '--tint': team.colors.primary } as React.CSSProperties}>{data?.upcoming?.isLive ? 'Live' : data?.spotlightEvent && !data?.upcoming ? 'This Week' : 'Next Game'}</h2>
                 {(data?.upcoming?.eventId || data?.spotlightEventId) && (
-                  <Link
-                    href={`/${sport.toLowerCase()}/game/${data.upcoming?.eventId ?? data.spotlightEventId}`}
-                    onClick={(e) => e.stopPropagation()}
-                    className="fs-meta hover:text-fs-text shrink-0"
-                  >
-                    Game Center &rarr;
-                  </Link>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {/* Details and Game Center are siblings — neither control
+                        contains the other, so activating one runs one action. */}
+                    <button
+                      type="button"
+                      onClick={openNextGameCard}
+                      aria-expanded={
+                        data?.upcoming?.isLive
+                          ? selectedGameId === data.upcoming.eventId
+                          : showNextGame
+                      }
+                      className="fs-meta hover:text-fs-text"
+                    >
+                      {data?.upcoming?.isLive
+                        ? selectedGameId === data.upcoming.eventId
+                          ? 'Hide details'
+                          : 'Game details'
+                        : showNextGame
+                          ? 'Hide details'
+                          : 'Game details'}
+                    </button>
+                    <Link
+                      href={`/${sport.toLowerCase()}/game/${data.upcoming?.eventId ?? data.spotlightEventId}`}
+                      className="fs-meta hover:text-fs-text"
+                    >
+                      Game Center &rarr;
+                    </Link>
+                  </div>
                 )}
               </div>
               {loading ? (
@@ -787,12 +805,7 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
               )}
             </div>
 
-            <div className="md:col-span-5 min-w-0 hover-card fs-panel p-6 flex items-center gap-5 cursor-pointer group" style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}24`, '--card-color': team.colors.primary } as React.CSSProperties}
-              role="button"
-              tabIndex={0}
-              aria-label="Toggle roster"
-              onClick={() => setShowRoster((v) => !v)}
-              onKeyDown={keyActivate(() => setShowRoster((v) => !v))}>
+            <div className="md:col-span-5 min-w-0 hover-card fs-panel p-6 flex items-center gap-5 group" style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}24`, '--card-color': team.colors.primary } as React.CSSProperties}>
               <div className="w-20 h-20 flex items-center justify-center shrink-0 relative">
                 {logoFailed ? (
                   <div className="w-20 h-20 rounded-full flex items-center justify-center" style={{ backgroundColor: team.colors.primary }}>
@@ -810,10 +823,20 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
               <div className="min-w-0">
                 <h1 className="fs-title text-3xl text-fs-text truncate">{team.name}</h1>
                 <p className="fs-meta mt-1.5">{team.conference} &middot; {team.division}</p>
-                <div className="mt-2.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                {/* Save and Roster are independent controls, not nested ones. */}
+                <div className="mt-2.5 flex items-center gap-3">
                   <FavoriteButton
                     favorite={{ kind: 'team', sport: team.sport, teamId: team.id, abbr: team.abbreviation, name: team.name }}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowRoster((v) => !v)}
+                    aria-expanded={showRoster}
+                    className="hover-bright text-xs font-semibold px-3 py-1.5 rounded-full"
+                    style={{ backgroundColor: `${team.colors.primary}18`, border: `1px solid ${team.colors.primary}30`, '--card-color': team.colors.primary } as React.CSSProperties}
+                  >
+                    {showRoster ? 'Hide roster' : 'Roster'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -886,6 +909,7 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
                 opponentFantasyAbbr={getOpponentFantasyAbbr(data.upcoming.opponentAbbr ?? '', data.upcoming.opponent, team.sport)}
                 eventId={data.upcoming.eventId}
                 eventDate={data.upcoming.eventDate}
+                eventDateIso={data.upcoming.kickoff}
                 teamColor={team.colors.primary}
                 teamName={team.name}
                 opponentName={data.upcoming.opponent}

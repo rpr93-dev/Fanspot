@@ -12,13 +12,21 @@ export async function generateMetadata({ params }: { params: Promise<{ round: st
 }
 
 /** /f1/round/[round] — whole Grand Prix weekend (past + current). */
-export default async function F1RoundPage({ params }: { params: Promise<{ round: string }> }) {
+export default async function F1RoundPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ round: string }>
+  searchParams: Promise<{ session?: string | string[] }>
+}) {
   const { round } = await params
+  const query = await searchParams
+  const session = Array.isArray(query.session) ? query.session[0] : query.session
   const config = sportConfig.F1
   return (
     <div className="min-h-screen fs-page" style={{ '--glow': `${config.color}22` } as React.CSSProperties}>
       <div className="fs-shell px-4 sm:px-6 py-6 sm:py-10">
-        <WeekendView round={round} />
+        <WeekendView round={round} initialSession={session} />
       </div>
     </div>
   )

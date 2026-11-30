@@ -15,8 +15,19 @@ import {
   parseRecord,
   attachStoryTeams,
   normalizeSportKey,
+  findFanspotTeam,
   type NormalizedGame,
 } from '../models'
+
+describe('findFanspotTeam', () => {
+  it('resolves feed abbreviations and canonical aliases to the same team', () => {
+    // ESPN sends "UTAH" for the Jazz; Fanspot's canonical code is "UTA".
+    expect(findFanspotTeam('NBA', 'UTAH')?.id).toBe('uth')
+    expect(findFanspotTeam('NBA', 'UTA')?.id).toBe('uth')
+    expect(findFanspotTeam('NBA', 'PHX')?.id).toBe('phx')
+    expect(findFanspotTeam('NBA', 'NOPE')).toBeNull()
+  })
+})
 
 function rawEvent(overrides: Record<string, any> = {}) {
   return {

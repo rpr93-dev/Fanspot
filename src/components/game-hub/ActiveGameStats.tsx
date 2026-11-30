@@ -97,6 +97,7 @@ export function ActiveGameStats({
         homeScore={homeScore}
         statusText={statusText}
         live={live}
+        final={game?.status.phase === 'final'}
       />
       <LinescoreTable
         sport={sportKey}

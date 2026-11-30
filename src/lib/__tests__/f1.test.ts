@@ -1,4 +1,14 @@
-import { formatGap, formatLapTime, mergeLiveState, decimateTrack, trackBounds, sessionState, F1_TEAM_ABBR, parseLapTime, bridgeDrivers, bridgeSnapshot, tyreCompound } from '@/lib/f1'
+import { formatGap, formatLapTime, mergeLiveState, decimateTrack, trackBounds, sessionState, sessionSlug, F1_TEAM_ABBR, parseLapTime, bridgeDrivers, bridgeSnapshot, tyreCompound } from '@/lib/f1'
+
+describe('sessionSlug', () => {
+  it('builds the deep-link token for each weekend session', () => {
+    expect(sessionSlug('Qualifying')).toBe('qualifying')
+    expect(sessionSlug('Practice 3')).toBe('practice-3')
+    expect(sessionSlug('Sprint Qualifying')).toBe('sprint-qualifying')
+    expect(sessionSlug('Race')).toBe('race')
+    expect(sessionSlug(null)).toBe('')
+  })
+})
 
 describe('formatGap', () => {
   it('formats leader, seconds, lap-down and missing gaps', () => {
@@ -8,6 +18,21 @@ describe('formatGap', () => {
     expect(formatGap('+2 LAPS')).toBe('+2 LAPS')
     expect(formatGap(null)).toBe('—')
     expect(formatGap(undefined)).toBe('—')
+  })
+
+  it('takes the latest sample from gap series and lap abbreviations', () => {
+    expect(formatGap([0.02, 0.692, 0])).toBe('LEADER')
+    expect(formatGap([[0.9], [1.2344]])).toBe('+1.234')
+    expect(formatGap('1L')).toBe('+1 LAP')
+    expect(formatGap('2L')).toBe('+2 LAPS')
+  })
+
+  it('degrades unknown values instead of throwing', () => {
+    expect(formatGap(false)).toBe('—')
+    expect(formatGap({})).toBe('—')
+    expect(formatGap([])).toBe('—')
+    expect(formatGap(Number.NaN)).toBe('—')
+    expect(formatGap('—')).toBe('—')
   })
 })
 

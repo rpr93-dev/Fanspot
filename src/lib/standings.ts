@@ -71,6 +71,9 @@ export function normalizeStandingsChildren(children: any[], sport: SportKey): St
       const wins = numOrNull(stats.wins) != null ? parseInt(stats.wins, 10) : null
       const losses = numOrNull(stats.losses) != null ? parseInt(stats.losses, 10) : null
       const ties = stats.ties != null && stats.ties !== '' ? parseInt(stats.ties, 10) : null
+      const goalsFor = numOrNull(stats.pointsFor)
+      const goalsAgainst = numOrNull(stats.pointsAgainst)
+      const goalDiff = goalsFor != null && goalsAgainst != null ? goalsFor - goalsAgainst : null
       rows.push({
         abbr,
         name: String(team.displayName ?? abbr),
@@ -82,7 +85,13 @@ export function normalizeStandingsChildren(children: any[], sport: SportKey): St
         losses: Number.isFinite(losses) ? losses : null,
         ties: ties != null && Number.isFinite(ties) ? ties : null,
         pct: numOrNull(stats.winPercent),
-        extra: { ...stats, record: recordOf(sport, stats) },
+        extra: {
+          ...stats,
+          record: recordOf(sport, stats),
+          // ESPN ships goals for/against, not the differential the NHL hub's
+          // description promises — derive it here so the column has a source.
+          ...(goalDiff != null ? { goalDifferential: `${goalDiff > 0 ? '+' : ''}${goalDiff}` } : {}),
+        },
       })
     }
   }
@@ -150,6 +159,7 @@ export const STANDINGS_COLUMNS: Record<SportKey, StandingColumn[]> = {
     { key: 'gamesPlayed', label: 'GP' },
     { key: 'pointsFor', label: 'GF' },
     { key: 'pointsAgainst', label: 'GA' },
+    { key: 'goalDifferential', label: 'GD' },
     { key: 'streak', label: 'STRK' },
   ],
   MLB: [

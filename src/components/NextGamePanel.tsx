@@ -99,6 +99,8 @@ interface ModelProjection {
   last_updated?: string | null
   reliability?: number
   pred_sd?: number | null
+  /** Team code (present on hydrated snapshot rows; the lineup slot covers fresh rows). */
+  team?: string | null
   /** Frozen book line locked in the pre-game ledger snapshot (present on hydrated rows). */
   line?: number | null
   book?: string | null
@@ -120,6 +122,8 @@ function slotLabel(pos: string): string {
 }
 
 const POS_ORDER = ['QB', 'RB', 'WR', 'TE']
+/** NBA model rows read guards first, then forwards, then the center. */
+const NBA_POS_ORDER = ['PG', 'SG', 'G', 'SF', 'PF', 'F', 'C']
 
 /**
  * Team-code equality across ESPN and fantasy/local variants. ESPN scores games
@@ -143,6 +147,7 @@ export default function NextGamePanel({
   opponentFantasyAbbr,
   eventId,
   eventDate,
+  eventDateIso,
   teamColor,
   teamName,
   opponentName,
@@ -167,6 +172,12 @@ export default function NextGamePanel({
   opponentFantasyAbbr?: string
   eventId?: string
   eventDate?: string
+  /**
+   * Full kickoff timestamp (ISO). `eventDate` is the feed's UTC day, which is
+   * the NEXT date for evening games (a Nov 20 7pm ET tip is Nov 21 UTC) — the
+   * label below must print the same local date the game header does.
+   */
+  eventDateIso?: string
   teamColor: string
   teamName: string
   opponentName: string
@@ -1155,12 +1166,18 @@ export default function NextGamePanel({
     }
   }
 
-  // Sort model rows QB → RB → WR → TE (same order as the player-lines tables),
-  // using the ESPN projection positions the targets were built from, falling
-  // back to the lineup slot (covers swapped-in contenders).
+  // Sort model rows by position: QB → RB → WR → TE for the NFL; guards →
+  // forwards → center for the NBA — using the ESPN projection positions the
+  // targets were built from, falling back to the lineup slot (covers
+  // swapped-in contenders). Combined slots ("PG/SG") take their primary.
   const posFor = (name: string): number => {
-    const p = props?.projections?.find((x) => x.name === name)?.position
-      ?? effectiveLineup.find((s) => s.effectiveName === name)?.slotPos ?? ''
+    const p = (props?.projections?.find((x) => x.name === name)?.position
+      ?? effectiveLineup.find((s) => s.effectiveName === name)?.slotPos ?? '').trim()
+    if (isNbaModel) {
+      const primary = p.split('/')[0].trim().toUpperCase()
+      const idx = NBA_POS_ORDER.indexOf(primary)
+      return idx === -1 ? NBA_POS_ORDER.length : idx
+    }
     const idx = POS_ORDER.indexOf(p.startsWith('WR') ? 'WR' : p)
     return idx === -1 ? 99 : idx
   }
@@ -1217,6 +1234,32 @@ export default function NextGamePanel({
       else groups.push({ player: exit.backup, rows })
     }
     return groups
+  })()
+
+  // Team sections for the model table — one bordered table per team (ours
+  // first), each internally ordered guards → forwards → center. Row membership:
+  // the row's own team when present, else the lineup slot it was projected
+  // from.
+  const modelTeamSections = (() => {
+    const codes = modelTeamCodes()
+    const lineupTeamFor = (player: string): string | null =>
+      effectiveLineup.find((s) => s.effectiveName === player)?.team ?? null
+    const buckets: Record<string, typeof groupedModel> = {
+      [codes.our]: [],
+      [codes.opp]: [],
+    }
+    for (const g of groupedModel) {
+      const team = (g.rows.find((r) => r.team)?.team ?? lineupTeamFor(g.player) ?? '').toUpperCase()
+      if (!sameTeamCode(team, codes.our) && !sameTeamCode(team, codes.opp) && buckets[team] === undefined) continue
+      const key = sameTeamCode(team, codes.our) ? codes.our
+        : sameTeamCode(team, codes.opp) ? codes.opp
+        : team in buckets ? team : codes.our
+      buckets[key].push(g)
+    }
+    return [
+      { abbr: codes.our, name: teamName },
+      { abbr: codes.opp, name: opponentName },
+    ].map((s) => ({ ...s, groups: buckets[s.abbr] ?? [] }))
   })()
 
   // Data-vintage stamp from the model (max gameday in its input frame) — the
@@ -1355,6 +1398,23 @@ export default function NextGamePanel({
 
   // Non-NFL projection table: both teams when projectionTeams="both" (game
   // page single panel), one team when "ours".
+  // Same local calendar date the game header prints (the reader's timezone),
+  // falling back to the feed's day only when no timestamp was passed.
+  const eventDateLabel = (() => {
+    const parsed = eventDateIso ? Date.parse(eventDateIso) : NaN
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+      })
+    }
+    if (eventDate && /^\d{8}$/.test(eventDate)) {
+      return `${eventDate.slice(4, 6)}/${eventDate.slice(6, 8)}/${eventDate.slice(0, 4)}`
+    }
+    return null
+  })()
+
   const projectionTeamList = projectionTeams === 'ours'
     ? [{ abbr: teamAbbr, name: teamName }]
     : [{ abbr: teamAbbr, name: teamName }, { abbr: opponentAbbr, name: opponentName }]
@@ -1376,7 +1436,7 @@ export default function NextGamePanel({
 
       <p className="text-sm text-fs-muted mb-4">
         {teamName} <span className="text-fs-muted-2">vs</span> {opponentName}
-        {eventDate ? <span className="text-fs-muted-2"> &middot; {eventDate.slice(4, 6)}/{eventDate.slice(6, 8)}/{eventDate.slice(0, 4)}</span> : null}
+        {eventDateLabel ? <span className="text-fs-muted-2"> &middot; {eventDateLabel}</span> : null}
       </p>
 
       {/* Game odds: moneyline + spread + total (pre-game only — stale after kickoff) */}
@@ -1642,8 +1702,18 @@ export default function NextGamePanel({
             <div className="rounded-lg p-3 text-sm text-fs-red" style={{ backgroundColor: `${teamColor}08`, border: `1px solid ${teamColor}14` }}>
               {modelError}
             </div>
-          ) : groupedModel.length > 0 ? (
-            <div className="overflow-x-auto rounded-lg" style={{ border: `1px solid ${teamColor}16` }}>
+          ) : modelTeamSections.some((s) => s.groups.length > 0) ? (
+            modelTeamSections.filter((s) => s.groups.length > 0).map((section) => (
+            <div key={section.abbr} className="overflow-x-auto rounded-lg mb-3" style={{ border: `1px solid ${teamColor}16` }}>
+              <div
+                className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider"
+                style={{ backgroundColor: `${teamColor}0a`, color: `${teamColor}`, borderBottom: `1px solid ${teamColor}14`, display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}
+              >
+                <span>{section.name}</span>
+                <span className="text-[10px] font-medium text-fs-muted-2 normal-case tracking-normal">
+                  {section.abbr} · {section.groups.reduce((n, g) => n + g.rows.length, 0)} line{section.groups.reduce((n, g) => n + g.rows.length, 0) === 1 ? '' : 's'}
+                </span>
+              </div>
               <table className="w-full text-xs">
                 <thead>
                   <tr className="text-fs-muted-2" style={{ backgroundColor: `${teamColor}08` }}>
@@ -1659,7 +1729,7 @@ export default function NextGamePanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {groupedModel.map((group) =>
+                  {section.groups.map((group) =>
                     group.rows.map((r, idx) => {
                       const def = defaultLineFor(r)
                       const isFirst = idx === 0
@@ -1680,11 +1750,21 @@ export default function NextGamePanel({
                               style={{ borderColor: `${teamColor}10`, backgroundColor: `${teamColor}06` }}
                             >
                               <span className="font-medium text-fs-text/90">{group.player}</span>
-                              <span className="block text-[10px] text-fs-muted-2">
-                                {props?.projections?.find((x) => x.name === group.player)?.position
+                              {(() => {
+                                const pos = (props?.projections?.find((x) => x.name === group.player)?.position
                                   ?? effectiveLineup.find((s) => s.effectiveName === group.player)?.slotPos
-                                  ?? (Object.values(exitedQbs).some((e) => e.backup === group.player) ? 'QB' : '')}
-                              </span>
+                                  ?? (Object.values(exitedQbs).some((e) => e.backup === group.player) ? 'QB' : '')) ?? ''
+                                if (!pos) return null
+                                return (
+                                  <span
+                                    title="Position"
+                                    className="mt-0.5 inline-block px-1.5 py-px rounded text-[10px] font-bold tracking-widest"
+                                    style={{ color: teamColor, backgroundColor: `${teamColor}1c` }}
+                                  >
+                                    {pos}
+                                  </span>
+                                )
+                              })()}
                               {(() => {
                                 const isOut = !!exitedQbs[group.player]
                                 const isBackup = Object.values(exitedQbs).some((e) => e.backup === group.player)
@@ -1845,6 +1925,7 @@ export default function NextGamePanel({
                 </tbody>
               </table>
             </div>
+            ))
           ) : modelResults && modelResults.length === 0 ? (
             <p className="text-sm text-fs-muted-2">No projections returned.</p>
           ) : null}

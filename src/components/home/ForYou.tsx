@@ -112,7 +112,7 @@ export function ForYou() {
           .
         </p>
       ) : (
-        <HorizontalRail ariaLabel="Your teams' games today">
+        <HorizontalRail ariaLabel="Your teams' games today" navLabel="your teams' games">
           {games.slice(0, 8).map((g) => (
             <div key={`${g.sport}:${g.id}`} role="listitem">
               <ScoreCard game={g} />

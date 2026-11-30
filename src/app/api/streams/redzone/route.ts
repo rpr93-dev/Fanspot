@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
+import { getCached, setCachedChecked, isCachedFresh } from '@/lib/cache/cacheService'
 import {
   STREAM_CATEGORY,
   easternTimeParts,
@@ -28,7 +28,7 @@ const MATCH_TTL_MS = 60_000
 async function fetchRedzoneMatch(): Promise<StreamMatch | null> {
   const key = 'streams:redzone:match'
   const cached = getCached<StreamMatch | null>(key)
-  if (cached && isFresh(cached.ts, MATCH_TTL_MS)) return cached.data
+  if (isCachedFresh(cached, MATCH_TTL_MS)) return cached!.data
 
   const res = await fetch(
     `${STREAMFREE}/api/v1/streams?category=${encodeURIComponent(STREAM_CATEGORY.nfl)}`,
@@ -41,7 +41,7 @@ async function fetchRedzoneMatch(): Promise<StreamMatch | null> {
     .map(shapeStreamFreeMatch)
     .filter((m: StreamMatch | null): m is StreamMatch => m !== null)
   const match = findRedzoneStream(matches)
-  setCached(key, match)
+  setCachedChecked(key, match)
   return match
 }
 

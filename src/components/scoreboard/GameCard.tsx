@@ -73,8 +73,8 @@ export function GameCard({
       style={accent ? ({ '--tint': accent, '--tint-border': `${accent}26`, '--card-color': accent } as React.CSSProperties) : undefined}
     >
       <div className="flex items-center justify-between mb-2.5 gap-2">
-        <span className="fs-meta truncate !text-[11px]">{meta}</span>
-        <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${pillClass}`}>
+        <span className="fs-meta truncate !text-[11px] min-w-0 flex-1">{meta}</span>
+        <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 ${pillClass}`}>
           {pillText}
         </span>
       </div>
@@ -123,7 +123,10 @@ function TeamRow({ side, phase }: { side: GameCardSide; phase: GameCardPhase }) 
         )}
       </div>
       <span className={`text-base font-bold tabular-nums shrink-0 ${dim ? 'text-fs-muted-2' : ''}`}>
-        {side.score || '-'}
+        {/* Before play the feed still reports "0" for each side — a scheduled
+            game is not a 0–0 game, so show a dash until it starts. Live 0–0
+            scores keep rendering. */}
+        {phase === 'pre' ? '–' : side.score || '-'}
       </span>
     </div>
   )

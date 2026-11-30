@@ -1,13 +1,14 @@
 import Link from 'next/link'
-import { teams, sportPath } from '@/data/teams'
-import { formatTipoff, type NormalizedGame, type SportKey } from '@/lib/models'
+import { sportPath } from '@/data/teams'
+import { findFanspotTeam, formatTipoff, type NormalizedGame, type SportKey } from '@/lib/models'
 import { GameStatusBadge } from '@/components/scoreboard/GameStatusBadge'
 import { TeamIdentity } from '@/components/scoreboard/TeamIdentity'
 
 function teamHref(sport: SportKey, abbr: string): string | null {
-  const t = teams.find(
-    (x) => x.sport === sport && (x.abbreviation.toUpperCase() === abbr.toUpperCase()),
-  )
+  // Feed abbreviations are aliases, not always the canonical team code (ESPN
+  // sends "UTAH" for the Jazz), so resolve through the shared team lookup —
+  // otherwise one side of the header renders as plain text.
+  const t = findFanspotTeam(sport, abbr)
   return t ? `/${sportPath[t.sport]}/${t.id}` : null
 }
 
@@ -65,13 +66,15 @@ export function GameHeader({ game }: { game: NormalizedGame }) {
       <div className="flex items-start justify-between gap-3 sm:gap-6">
         {side(away, awayHref, 'left')}
         <div className="flex items-center gap-3 sm:gap-6 shrink-0 pt-1">
-          <Score value={away.scoreDisplay} />
+          {/* Scheduled games report 0–0 from the feed; a dash reads as "not
+              started", while a live 0–0 still shows real zeros. */}
+          <Score value={status.phase === 'pre' ? '' : away.scoreDisplay} />
           <span className="fs-meta" aria-hidden="true">
             {status.phase === 'live' && status.periodLabel && status.clock
               ? `${status.periodLabel} ${status.clock}`
               : '@'}
           </span>
-          <Score value={home.scoreDisplay} />
+          <Score value={status.phase === 'pre' ? '' : home.scoreDisplay} />
         </div>
         {side(home, homeHref, 'right')}
       </div>

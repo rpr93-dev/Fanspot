@@ -6,7 +6,6 @@ import Link from 'next/link'
 import { teams, sportConfig } from '@/data/teams'
 import NextGamePanel from '@/components/NextGamePanel'
 import { GameShell } from '@/components/game-hub/GameShell'
-import { readGameHubShell } from '@/hooks/useGameHubPrefs'
 import { GameStatsSection, LastPlayBlock, StatComparisonTable } from '@/components/box-score/GameStatsSection'
 import { LiveGameSummary } from '@/components/game/GameSummary'
 import { GameStreamPanel } from '@/components/streams/GameStreamPanel'
@@ -61,8 +60,8 @@ function mergeScraperData(a: any, b: any): any {
   }
   let totalProps = 0
   for (const data of Object.values(results) as any[]) totalProps += data?.props?.length ?? 0
-  const scrapeTime = [a?.scrapeTime, b?.scrapeTime].filter(Boolean).sort().pop()
-  return { ...a, ...b, results, totalProps, ...(scrapeTime ? { scrapeTime } : {}) }
+  const scrapeTime = [a?.scrapeTime, a?.scrapedAt, b?.scrapeTime, b?.scrapedAt].filter(Boolean).sort().pop()
+  return { ...a, ...b, results, totalProps: totalProps || a?.totalProps || b?.totalProps, ...(scrapeTime ? { scrapeTime } : {}) }
 }
 
 export function GameView({ sportParam, eventId }: { sportParam: string; eventId: string }) {
@@ -78,6 +77,9 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   const [tab, setTab] = useState<TabId>('summary')
   const [watchPreselect, setWatchPreselect] = useState<{ source: string; id: string } | null>(null)
   const [watchAutoplay, setWatchAutoplay] = useState(false)
+  // Assumed listed until the stream panel resolves: a brief two-column paint is
+  // better than squeezing stats for games that do have a feed.
+  const [streamListed, setStreamListed] = useState(true)
 
   // Deep link from /watch (?tab=watch&source=&sid=[&autoplay=1]): open the
   // Watch tab on mount. Read from window (not useSearchParams) so no
@@ -117,17 +119,12 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   const isLive = game?.status.phase === 'live'
   const isFinal = game?.status.phase === 'final'
 
-  // Default tab follows game state: finals open on the box score — but only
+  // Finals open on the box score — the result, never the live player. Only
   // once, so a game going final mid-read doesn't yank the user's tab away.
-  // The exception is the v2 Watch companion, which is specified to open on the
-  // game overview (recent plays, leaders, team comparisons) — the box score is
-  // one click away in its tab strip.
   useEffect(() => {
     if (isFinal && !tabDefaultedRef.current) {
       tabDefaultedRef.current = true
-      const { shell, mode } = readGameHubShell()
-      const watchCompanion = shell === 'v2' && mode === 'watch'
-      setTab((t) => (t === 'summary' && !watchCompanion ? 'box' : t))
+      setTab((t) => (t === 'summary' ? 'box' : t))
     }
   }, [isFinal])
 
@@ -315,14 +312,16 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
         scraperFiredRef.current = eventId
         setScraperLoading((prev) => ({ ...prev, [teamAbbr]: true }))
         try {
-          const scraperRes = await apiFetch('/api/scraper', {
+          const scraperRes = await apiFetch('/api/dk-props', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ team: teamAbbr, opponent: opponentAbbr, gameDate, sport: sport.toLowerCase() }),
           })
           if (scraperRes.ok) {
             const scraperJson = await scraperRes.json()
-            if (scraperJson?.results) setScraperData((prev) => ({ ...prev, [teamAbbr]: scraperJson.results }))
+            if (scraperJson?.results) {
+              setScraperData((prev) => ({ ...prev, [teamAbbr]: { ...scraperJson, scrapeTime: scraperJson.scrapedAt } }))
+            }
           }
         } catch (err) {
           console.error(`[scraper] Failed for ${teamAbbr}:`, err)
@@ -360,6 +359,13 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   // The stream is a persistent companion column on desktop (not a tab), so
   // switching game-data tabs never remounts or reloads the player.
   const supportsStream = ['NFL', 'NBA', 'NHL', 'MLB'].includes(sport ?? '')
+  const phase: 'pre' | 'live' | 'final' = isFinal ? 'final' : isLive ? 'live' : 'pre'
+  // The live companion column (and its split link) belongs to a game that is
+  // actually being played: finals open on the result, pregame on the matchup.
+  const showLiveStream = supportsStream && phase === 'live'
+  // Only claim a stream column when a listing actually matched — "No stream
+  // listed" must not own half the page while the stats sit in a narrow rail.
+  const hasStream = showLiveStream && streamListed
   const availableTabs: TabId[] = [
     'summary',
     ...(hasPlayerStats || boxScore ? ['box' as TabId] : []),
@@ -372,6 +378,15 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   const activeTab = availableTabs.includes(tab) ? tab : 'summary'
   const eventDate = game?.date?.slice(0, 10).replace(/-/g, '')
   const isPreseason = game?.seasonType === 1
+  const kickoffLabel = game
+    ? new Date(game.date).toLocaleString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : ''
 
   // Command workspace slots. These reuse the exact components the tabs render
   // (no new data path, no duplicate fetch) and are kept mounted across modes so
@@ -439,34 +454,56 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                 duplicated and a mode/tab/resize change never remounts the
                 player. */}
             <GameShell
-              hasStream={supportsStream}
+              phase={phase}
+              hasStream={hasStream}
               live={isLive}
               onShellMode={onShellMode}
               commandPlays={playsPanel}
               commandBox={boxPanel}
               commandStats={comparisonPanel}
               stream={
-                supportsStream ? (
-                  <div className="space-y-2">
-                    <GameStreamPanel
-                      sport={sportKey.toLowerCase() as 'nfl' | 'nba' | 'nhl' | 'mlb'}
-                      awayName={game.away.name}
-                      homeName={game.home.name}
-                      preselect={watchPreselect}
-                      autoplay={watchAutoplay}
-                    />
+                showLiveStream ? (
+                  <GameStreamPanel
+                    sport={sportKey.toLowerCase() as 'nfl' | 'nba' | 'nhl' | 'mlb'}
+                    awayName={game.away.name}
+                    homeName={game.home.name}
+                    preselect={watchPreselect}
+                    autoplay={watchAutoplay}
+                    onAvailability={setStreamListed}
+                  />
+                ) : null
+              }
+            >
+              <div className="min-w-0 space-y-4">
+                {/* Split screen is a live/queue action: a finished game opens
+                    on its result and must never take a watch slot. */}
+                {supportsStream && phase !== 'final' && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Link
                       href={multiviewHref([{ sport: sportKey.toLowerCase() as 'nfl' | 'nba' | 'nhl' | 'mlb', eventId }])}
                       prefetch={false}
                       className="fs-meta hover:text-fs-text inline-block underline-offset-2 hover:underline"
                     >
-                      ▦ Open in split screen — watch alongside another game →
+                      {phase === 'pre'
+                        ? `▦ Queue for kickoff${kickoffLabel ? ` — ${kickoffLabel}` : ''}`
+                        : '▦ Open in split screen — watch alongside another game →'}
                     </Link>
+                    {phase === 'live' && !streamListed && (
+                      <span className="fs-meta text-fs-muted-2">No stream listed — stats are using the full width.</span>
+                    )}
                   </div>
-                ) : null
-              }
-            >
-              <div className="min-w-0 space-y-4">
+                )}
+                {/* A finished game only advertises a player when a recorded
+                    feed is actually listed, and it never autoplays. */}
+                {phase === 'final' && supportsStream && (
+                  <GameStreamPanel
+                    variant="replay"
+                    sport={sportKey.toLowerCase() as 'nfl' | 'nba' | 'nhl' | 'mlb'}
+                    awayName={game.away.name}
+                    homeName={game.home.name}
+                    onAvailability={setStreamListed}
+                  />
+                )}
                 <div className="flex flex-wrap gap-1 p-1 rounded-full border border-fs-line bg-fs-panel/60 w-fit max-w-full" role="tablist" aria-label="Game sections">
               {availableTabs.map((t, i) => (
                 <button
@@ -540,7 +577,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                     onRetryPlays={loadPlays}
                     lastPlayBlock={
                       boxScore?.lastPlay ? (
-                        <LastPlayBlock play={boxScore.lastPlay} sport={sport} />
+                        <LastPlayBlock play={boxScore.lastPlay} sport={sport} final={isFinal} />
                       ) : null
                     }
                     onViewTeamStats={() => {
@@ -610,6 +647,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                   opponentFantasyAbbr={opponentFantasyAbbr(teamsInfo.home.abbr)}
                   eventId={eventId}
                   eventDate={eventDate}
+                  eventDateIso={game.date}
                   teamColor={config.color}
                   teamName={teamsInfo.away.name}
                   opponentName={teamsInfo.home.name}

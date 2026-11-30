@@ -344,6 +344,26 @@ function GameTile({
         <ErrorState message={`Couldn't load ${label}.`} onRetry={() => void load().catch(() => setFailed(true))} />
       ) : !game ? (
         <div className="fs-skeleton h-40" aria-hidden="true" />
+      ) : game.status.phase === 'final' ? (
+        <div className="rounded-lg border border-fs-line-strong bg-black/25 p-5 text-center">
+          <p className="fs-title text-base">Final</p>
+          <p className="fs-mono mt-1 text-sm text-fs-muted tabular-nums">
+            {game.away.abbr} {game.away.scoreDisplay || '–'} – {game.home.scoreDisplay || '–'} {game.home.abbr}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {hubHref && (
+              <Link href={hubHref} prefetch={false} className="fs-btn">
+                Open result →
+              </Link>
+            )}
+            <button type="button" className="fs-btn" onClick={onRemove}>
+              Replace screen
+            </button>
+          </div>
+          <p className="fs-meta mt-2">
+            Finished games don’t take a watch slot — replace this screen with a live game.
+          </p>
+        </div>
       ) : mutedByAudio ? (
         <div className="rounded-lg border border-fs-line-strong bg-black/40 p-6 text-center">
           <p className="text-sm text-fs-muted">

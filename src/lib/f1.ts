@@ -99,21 +99,31 @@ export const F1_TEAM_ABBR: Record<string, string> = {
   'Cadillac F1 Team': 'CAD',
 }
 
-/** "+1.234" / "+1 LAP" / "—" for tower gaps. OpenF1 gaps are seconds or lap strings. */
-export function formatGap(gap: number | string | null | undefined): string {
-  if (gap == null) return '—'
-  if (typeof gap === 'string') {
-    const t = gap.trim().toUpperCase()
-    if (t === '' || t === 'NONE') return '—'
-    // OpenF1 interval strings look like "+1 LAP" / "+2 LAPS".
-    const laps = /\+?(\d+)\s*LAPS?/.exec(t)
-    if (laps) return `+${laps[1]} LAP${laps[1] === '1' ? '' : 'S'}`
-    const n = Number(t.replace('+', ''))
-    if (!Number.isFinite(n)) return gap
-    gap = n
+/**
+ * "+1.234" / "+1 LAP" / "—" for tower gaps. OpenF1 gaps are seconds, lap
+ * strings ("+1 LAP", "1L") or per-segment arrays; the bridge can also emit a
+ * gap series. Anything else is unknown timing — render a dash rather than
+ * throwing, because one bad car must not blank the whole session page.
+ */
+export function formatGap(gap: unknown): string {
+  // Unwrap gap series (possibly nested) down to the latest sample.
+  let value = gap
+  while (Array.isArray(value)) value = value.length > 0 ? value[value.length - 1] : null
+  if (value == null || typeof value === 'boolean') return '—'
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return '—'
+    return value === 0 ? 'LEADER' : `+${value.toFixed(3)}`
   }
-  if (gap === 0) return 'LEADER'
-  return `+${gap.toFixed(3)}`
+  if (typeof value !== 'string') return '—'
+  const t = value.trim().toUpperCase()
+  if (t === '' || t === 'NONE') return '—'
+  // OpenF1 interval strings look like "+1 LAP" / "+2 LAPS"; F1's own feed
+  // abbreviates lapped cars as "1L".
+  const laps = /\+?(\d+)\s*(?:LAPS?|L)$/.exec(t)
+  if (laps) return `+${laps[1]} LAP${laps[1] === '1' ? '' : 'S'}`
+  const n = Number(t.replace('+', ''))
+  if (!Number.isFinite(n)) return '—'
+  return n === 0 ? 'LEADER' : `+${n.toFixed(3)}`
 }
 
 /** "107.2" -> "1:47.200" for lap times. */
@@ -266,6 +276,43 @@ export function trackBounds(outline: [number, number][]): { minX: number; minY: 
 }
 
 /** Session liveness from the clock: live from 10 min before start until end + 15 min. */
+/**
+ * Human-readable local date + time for F1 surfaces ("Sat, Nov 21, 11:00 PM").
+ * Every F1 page uses this one format — never the feed's raw UTC stamp.
+ */
+export function formatLocalDateTime(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+/** Local date only, for a race/session whose start time isn't published. */
+export function formatLocalDate(iso: string | null | undefined): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
+}
+
+/**
+ * URL token for a weekend session ("Practice 3" -> "practice-3"). Session
+ * cards deep-link with this so a Qualifying card opens Qualifying, not the
+ * weekend's default tab.
+ */
+export function sessionSlug(name: string | null | undefined): string {
+  return (name ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
 export function sessionState(dateStart: string | null, dateEnd: string | null, nowMs = Date.now()): 'upcoming' | 'live' | 'final' {
   const start = dateStart ? Date.parse(dateStart) : NaN
   const end = dateEnd ? Date.parse(dateEnd) : NaN

@@ -16,16 +16,24 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 export function HorizontalRail({
   children,
   ariaLabel,
+  navLabel,
   className = '',
   trackClassName = '',
   showArrows = true,
 }: {
   children: ReactNode
   ariaLabel?: string
+  /**
+   * What the rail scrolls, for the arrow names — e.g. "NBA games" gives
+   * "Previous NBA games" / "Next NBA games". Screen readers announce several
+   * rails per page, so "Scroll left" alone is ambiguous.
+   */
+  navLabel?: string
   className?: string
   trackClassName?: string
   showArrows?: boolean
 }) {
+  const nav = navLabel ?? ariaLabel ?? 'games'
   const viewportRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const [state, setState] = useState({ any: false, left: false, right: false })
@@ -68,7 +76,7 @@ export function HorizontalRail({
           disabled={!state.left}
           aria-hidden={!state.left}
           tabIndex={state.left ? 0 : -1}
-          aria-label="Scroll left"
+          aria-label={`Previous ${nav}`}
           onClick={() => nudge(-1)}
         >
           <span aria-hidden="true">‹</span>
@@ -93,7 +101,7 @@ export function HorizontalRail({
           disabled={!state.right}
           aria-hidden={!state.right}
           tabIndex={state.right ? 0 : -1}
-          aria-label="Scroll right"
+          aria-label={`Next ${nav}`}
           onClick={() => nudge(1)}
         >
           <span aria-hidden="true">›</span>

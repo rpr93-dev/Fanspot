@@ -557,8 +557,8 @@ export function StatComparisonTable({
 
 const PERIOD_PREFIX: Record<string, string> = { NFL: 'Q', NBA: 'Q', NHL: 'P', MLB: 'Inn' }
 
-export function LastPlayBlock({ play, sport, defenseAbbr, ballColor }: { play: LastPlay; sport: string; defenseAbbr?: string | null; ballColor?: string | null }) {
-  const meta = formatLastPlayMeta(play, PERIOD_PREFIX[sport.toUpperCase()] ?? 'Q')
+export function LastPlayBlock({ play, sport, defenseAbbr, ballColor, final }: { play: LastPlay; sport: string; defenseAbbr?: string | null; ballColor?: string | null; final?: boolean }) {
+  const meta = formatLastPlayMeta(play, PERIOD_PREFIX[sport.toUpperCase()] ?? 'Q', !final)
   return (
     <div className="mt-3 border-t border-[rgba(242,245,241,0.08)] pt-3">
       <p className="fs-meta mb-1 flex items-center justify-center gap-1.5">
@@ -570,15 +570,17 @@ export function LastPlayBlock({ play, sport, defenseAbbr, ballColor }: { play: L
       <p className="mx-auto max-w-2xl text-center text-sm leading-snug text-fs-text/85">
         {play.text}
       </p>
-      <FieldPosition
-        yardLine={play.yardLine}
-        spot={play.spot}
-        down={play.down}
-        distance={play.distance}
-        possessionAbbr={play.possessionAbbr}
-        defenseAbbr={defenseAbbr}
-        ballColor={ballColor}
-      />
+      {final ? null : (
+        <FieldPosition
+          yardLine={play.yardLine}
+          spot={play.spot}
+          down={play.down}
+          distance={play.distance}
+          possessionAbbr={play.possessionAbbr}
+          defenseAbbr={defenseAbbr}
+          ballColor={ballColor}
+        />
+      )}
     </div>
   )
 }
@@ -678,6 +680,7 @@ export function TeamComparisonHeader({
   homeScore,
   statusText,
   live,
+  final,
   awayColor,
   homeColor,
   lastPlay,
@@ -689,6 +692,8 @@ export function TeamComparisonHeader({
   homeScore: string | null
   statusText: string | null
   live?: boolean
+  /** Game over: the field/possession widget becomes a result summary. */
+  final?: boolean
   awayColor?: string
   homeColor?: string
   lastPlay?: LastPlay | null
@@ -782,7 +787,16 @@ export function TeamComparisonHeader({
           sport={sport}
           defenseAbbr={defenseAbbr}
           ballColor={possessionBallColor}
+          final={final}
         />
+      ) : null}
+      {final && awayScore != null && homeScore != null ? (
+        <div className="mt-3 border-t border-[rgba(242,245,241,0.08)] pt-3 text-center">
+          <p className="fs-meta">Final</p>
+          <p className="fs-mono mt-0.5 text-sm tabular-nums">
+            {away.abbreviation} {awayScore} – {homeScore} {home.abbreviation}
+          </p>
+        </div>
       ) : null}
     </div>
   )
@@ -859,6 +873,7 @@ export function GameStatsSection({
         homeColor={homeColor}
         lastPlay={lastPlay}
         sport={sport}
+        final={state === 'final'}
       />
 
       {hasStats ? (

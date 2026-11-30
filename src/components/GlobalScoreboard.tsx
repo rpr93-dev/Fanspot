@@ -123,7 +123,7 @@ export function GlobalScoreboard({
   const toInputValue = (key: string) => `${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}`
 
   return (
-    <section aria-label="Scoreboard">
+    <section aria-label="Scoreboard" aria-busy={loading}>
       {showDateNav && (
         <div className="flex items-center gap-2 mb-3 flex-wrap">
           <div className="flex gap-1 p-1 rounded-full border border-fs-line bg-fs-panel/60" role="group" aria-label="Date">
@@ -169,10 +169,23 @@ export function GlobalScoreboard({
         </div>
       )}
 
+      {loading && (
+        <p role="status" className="fs-meta mb-2">
+          {data ? 'Updating scores…' : 'Loading scores…'}
+        </p>
+      )}
+
       {loading && !data ? (
-        <div className="flex gap-3 overflow-hidden" aria-hidden="true">
-          {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="fs-skeleton h-28 w-52 sm:w-56 shrink-0" />
+        // Skeleton matches the layout, so a slow first load reads as "filling
+        // in" rather than as an empty board.
+        <div
+          className={
+            layout === 'grid' ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4' : 'flex gap-3 overflow-hidden'
+          }
+          aria-hidden="true"
+        >
+          {Array.from({ length: layout === 'grid' ? 3 : 6 }, (_, i) => (
+            <div key={i} className={`fs-skeleton h-28 ${layout === 'grid' ? '' : 'w-52 sm:w-56 shrink-0'}`} />
           ))}
         </div>
       ) : error && !data ? (
@@ -214,7 +227,7 @@ export function GlobalScoreboard({
                     ))}
                   </div>
                 ) : (
-                  <HorizontalRail ariaLabel={`${sport} games for ${dayLabel(dateKey)}`}>
+                  <HorizontalRail ariaLabel={`${sport} games for ${dayLabel(dateKey)}`} navLabel={`${sport} games`}>
                     {games.map((g) => (
                       <div key={g.id} role="listitem">
                         <ScoreCard game={g} />

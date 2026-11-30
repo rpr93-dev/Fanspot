@@ -2,7 +2,7 @@
 import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { pickActiveEmbed, type StreamMatch, type StreamOption } from '@/lib/streams'
+import { isApplePlaybackDevice, pickActiveEmbed, type StreamMatch, type StreamOption } from '@/lib/streams'
 
 /**
  * Click-to-play stream player shared by the /watch hub and game hubs.
@@ -28,6 +28,8 @@ export function StreamPlayer({
   const [error, setError] = useState<string | null>(null)
   const [activeUrl, setActiveUrl] = useState<string | null>(null)
   const [isFs, setIsFs] = useState(false)
+  // AirPlay note is Apple-only; detect after mount so SSR markup stays stable.
+  const [appleDevice, setAppleDevice] = useState(false)
   const wrapRef = useRef<HTMLDivElement>(null)
   // Read by `load` so a refresh can keep the feed that is already playing.
   const activeUrlRef = useRef<string | null>(null)
@@ -50,6 +52,12 @@ export function StreamPlayer({
     const onChange = () => setIsFs(!!document.fullscreenElement)
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
+
+  useEffect(() => {
+    setAppleDevice(
+      isApplePlaybackDevice(navigator.userAgent, navigator.platform, navigator.maxTouchPoints),
+    )
   }, [])
 
   const load = useCallback(async () => {
@@ -163,7 +171,7 @@ export function StreamPlayer({
               src={activeUrl}
               title={`Stream: ${match.title}`}
               className="absolute inset-0 h-full w-full"
-              allow="autoplay; fullscreen; picture-in-picture"
+              allow="autoplay *; fullscreen *; picture-in-picture *; remote-playback *"
               allowFullScreen
             />
           </div>
@@ -184,6 +192,12 @@ export function StreamPlayer({
               {isFs ? '⤢ Exit fullscreen' : '⛶ Fullscreen'}
             </button>
           </div>
+          {appleDevice && (
+            <p className="fs-meta mt-2">
+              AirPlay can&rsquo;t receive this feed — the stream host blocks the TV from fetching it.
+              Use Screen Mirroring (Control Center → Screen Mirroring) instead.
+            </p>
+          )}
         </div>
       )}
     </div>
