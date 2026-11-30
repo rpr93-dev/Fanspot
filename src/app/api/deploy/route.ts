@@ -93,7 +93,10 @@ export async function POST(req: NextRequest) {
   copyFileSync(path.join(process.cwd(), 'scripts', 'deploy.sh'), runner)
   chmodSync(runner, 0o755)
 
-  const child = spawn(runner, [repo, after, ref], {
+  // setsid -f reparents the deploy into its own session. PM2 kills the app's
+  // process tree on restart, and a plain detached child would die before it
+  // could record the deployed SHA.
+  const child = spawn('/usr/bin/setsid', ['-f', runner, repo, after, ref], {
     cwd: process.cwd(),
     detached: true,
     stdio: 'ignore',
