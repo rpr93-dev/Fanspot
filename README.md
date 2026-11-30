@@ -278,7 +278,8 @@ site never keeps a second copy.
   fetches both remotes, fast-forwards to the pushed commit, moves
   `prop-model/.venv` aside, runs `npm ci` when the lockfile changed, builds, and
   restarts pm2 — rolling back and rebuilding the previous commit if the build
-  fails. Logs: `.deploy/deploy.log`.
+  fails. Logs: `.deploy/deploy.log`; `GET /fanspot/api/deploy` returns the last
+  built SHA (also stored in `.deploy/deployed`).
 
 ## Public URL
 
