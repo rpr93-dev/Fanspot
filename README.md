@@ -193,7 +193,7 @@ sportsbook lines and the final box score.
 2. `GET /api/fantasy/team-outlook/[sport]/[team]` × 2 — both teams' starters (the model lineup).
 3. `GET /api/prop-ledger` — saved pre-game snapshot, if the game was viewed before kickoff.
 4. `POST /api/prop-model` — Python CLI over the batch; ~0.4–1s warm (2–24 targets).
-5. `POST /api/scraper` — DraftKings lines via the Docker scraper (DK's own sportsbook API, keyless, Chrome TLS impersonation via `curl_cffi`; ~1s) — fills in the Line/Pick columns and is never on the model's critical path.
+5. `POST /api/dk-props` — keyless DraftKings lines direct from DK's sportscontent API (`curl_cffi` Chrome TLS impersonation in the prop-model venv, 30-min disk cache; ~1s) — fills in the Line/Pick columns and is never on the model's critical path. The `/api/scraper` Docker service remains the route's fallback.
 
 **Snapshot ledger.** The first pre-game run locks its rows + lines into the ledger
 (`recordPreSnapshot`); later views hydrate from the snapshot instead of re-running.

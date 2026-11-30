@@ -6,7 +6,9 @@ kickoff / tip-off / puck drop and banks the closing snapshot used for grading:
   1. Finds pre-game games kicking off within --hours (default 168 = 7d):
      NFL via /api/schedule-week (current + next two slates), NBA/NHL/MLB via
      ESPN's public scoreboard feed (one call per day in the window).
-  2. Per game: POST /api/scraper (fresh DK lines from the Docker scraper),
+  2. Per game: POST /api/dk-props (fresh keyless DraftKings lines from the
+     DK sportscontent pipeline; the Docker scraper stays as the route's
+     internal fallback),
      flatten the props to closing-line rows, POST them to /api/prop-ledger
      as a `lines` snapshot (append-only, capped server-side).
   3. For games now FINAL: POST /api/prop-ledger `finalize` so the most recent
@@ -30,10 +32,10 @@ import urllib.request
 SCRAPE_TIMEOUT = 180
 GET_TIMEOUT = 60
 
-# The site's /api/scraper is token-bucketed (30/min + burst) so one abusive
-# client can't monopolise the scraper. An hourly sweep of a whole week's slate
-# legitimately exceeds that, so pace the loop and honour Retry-After instead of
-# dropping games.
+# The site's /api/dk-props is token-bucketed (30/min + burst) like the scraper
+# was, so one abusive client can't monopolise the pipeline. An hourly sweep of
+# a whole week's slate legitimately exceeds that, so pace the loop and honour
+# Retry-After instead of dropping games.
 MAX_RETRIES = 8
 PACING_SECONDS = 0.4
 
@@ -87,14 +89,19 @@ def post(base, path, body, timeout=SCRAPE_TIMEOUT):
 
 
 def _flatten_scrape(results):
-    """Scraper payload -> closing-line rows.
+    """Scraper/DK payload -> closing-line rows.
 
     Keeps only real O/U lines (positive line + both sides' odds), mirroring
     the panel rules. The ledger freezes the raw snapshot; resolving one
     closing number per player+stat happens at grade time via the pre row /
     latest snapshot.
     """
-    books = (results or {}).get("results") or {}
+    # /api/dk-props returns the book map directly; the legacy /api/scraper
+    # nested it under another "results" key. Accept either so the sweep keeps
+    # working whichever route serves the lines.
+    books = results or {}
+    if isinstance(books.get("results"), dict):
+        books = books["results"]
     rows = []
     for book_key, b in books.items():
         for p in (b or {}).get("props") or []:
@@ -203,7 +210,11 @@ def main() -> int:
         if i:
             time.sleep(PACING_SECONDS)
         try:
-            sc = post(args.base, "/api/scraper",
+            # /api/dk-props = the keyless DK sportscontent pipeline served by
+            # the prop-model venv (curl_cffi, disk-cached, Docker-free). It
+            # returns the book map under `results`; _flatten_scrape accepts
+            # both that and the legacy nested scraper envelope.
+            sc = post(args.base, "/api/dk-props",
                       {"team": g["away"], "opponent": g["home"],
                        "gameDate": g["date"], "sport": g["sport"].lower(),
                        "gameTime": g.get("kickoff")},

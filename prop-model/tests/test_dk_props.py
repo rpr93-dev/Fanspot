@@ -1,0 +1,110 @@
+"""Offline tests for propmodel.dk_props — parsing/stat-key/matching only."""
+from __future__ import annotations
+
+import pytest
+
+from line_refresh import _flatten_scrape
+from propmodel.dk_props import _board_rows, _find_event, _stat_key, DkRow
+
+
+NFL_MKT = {"id": 1, "marketType": {"name": "Passing Yards O/U"}}
+NBA_MKT = {"id": 7, "marketType": {"name": "Three Pointers Made O/U"}}
+MILESTONE = {"id": 8, "marketType": {"name": "Points Milestones"}}
+HALF = {"id": 9, "marketType": {"name": "1st Half Rebounds"}}
+
+
+def _sel(market_id, label, points, name, role, odds):
+    return {"marketId": market_id, "label": label, "points": points,
+            "participants": [{"name": name, "venueRole": role}],
+            "displayOdds": {"american": odds}}
+
+
+@pytest.mark.parametrize("market,sport,stat", [
+    ("Passing Yards O/U", "NFL", "passing_yards"),
+    ("Rushing Touchdowns O/U", "NFL", "tds"),
+    ("Passing Touchdown O/U", "NFL", "passing_tds"),
+    ("Interceptions O/U", "NFL", "interceptions"),
+    ("Points O/U", "NBA", "points"),
+    ("Three Pointers Made O/U", "NBA", "threes"),
+    ("Rebounds O/U", "NBA", "rebounds"),
+    ("Assists O/U", "NBA", "assists"),
+    # Non-model / excluded markets -> None
+    ("Points + Rebounds + Assists O/U", "NBA", None),
+    ("Passing Yards 1st Half O/U", "NFL", None),
+    ("Player to record a Triple-Double", "NBA", None),
+    ("Game Lines Spread", "NFL", None),
+])
+def test_stat_key(market, sport, stat):
+    assert _stat_key(market, sport) == stat
+
+
+def test_board_rows_over_under_pairing():
+    board = {
+        "markets": [NBA_MKT],
+        "selections": [
+            _sel(7, "Over", 4.5, "Jayson Tatum", "AwayPlayer", "+104"),
+            _sel(7, "Under", 4.5, "Jayson Tatum", "AwayPlayer", "-128"),
+        ],
+    }
+    roles = {"BOS": "Away", "UTA": "Home"}
+    rows = _board_rows(board, "NBA", roles)
+    assert rows == [DkRow("Jayson Tatum", "threes", "Three Pointers Made O/U", 4.5, 104, -128, "BOS")]
+
+
+def test_board_rows_drops_unpriced_and_odd_labels():
+    board = {
+        "markets": [NBA_MKT, MILESTONE, HALF],
+        "selections": [
+            # only one side priced -> dropped
+            _sel(7, "Over", 2.5, "X", "HomePlayer", "-110"),
+            # milestone ladder label is not Over/Under -> dropped
+            _sel(8, "6+", None, "X", "HomePlayer", "-200"),
+            _sel(8, "8+", None, "X", "HomePlayer", "+130"),
+            # period-scoped market -> stat None -> dropped
+            _sel(9, "Over", 7.5, "X", "HomePlayer", "-110"),
+            _sel(9, "Under", 7.5, "X", "HomePlayer", "-110"),
+        ],
+    }
+    assert _board_rows(board, "NBA", {"BOS": "Home"}) == []
+
+
+def test_find_event_utc_day_roll_and_alias():
+    # DK startEventDate is UTC: a 20261109 01:10Z tip is the 20261108 ET evening game.
+    event = {
+        "id": 123, "status": "NOT_STARTED",
+        "startEventDate": "2026-11-09T01:10:00.0000000Z",
+        "participants": [
+            {"metadata": {"shortName": "NY"}, "venueRole": "Home"},   # NY -> NYK alias
+            {"metadata": {"shortName": "DEN"}, "venueRole": "Away"},
+        ],
+    }
+    feed = {"events": [event]}
+    got = _find_event(feed, "NYK", "DEN", "20261108", "NBA")
+    assert got["id"] == 123
+
+
+def test_find_event_team_code_aliases():
+    # DK spells Washington WAS and Phoenix PHO; ESPN/fantasy call them WSH/PHX.
+    event = {
+        "id": 9, "status": "NOT_STARTED",
+        "startEventDate": "2026-11-10T00:10:00.0000000Z",
+        "participants": [
+            {"metadata": {"shortName": "WAS"}, "venueRole": "Home"},
+            {"metadata": {"shortName": "PHO"}, "venueRole": "Away"},
+        ],
+    }
+    assert _find_event({"events": [event]}, "WSH", "PHX", "20261110", "NBA")["id"] == 9
+
+
+def test_flatten_scrape_accepts_flat_and_enveloped_books():
+    book = {"DK NJ": {"props": [
+        {"player": "X", "stat": "points", "line": 10.5, "over": -110, "under": -110},
+    ]}}
+    assert len(_flatten_scrape(book)) == 1          # /api/dk-props shape
+    assert len(_flatten_scrape({"results": book})) == 1  # legacy /api/scraper shape
+
+
+def test_find_event_raises_without_pair():
+    feed = {"events": []}
+    with pytest.raises(RuntimeError):
+        _find_event(feed, "NYK", "DEN", "20261108", "NBA")

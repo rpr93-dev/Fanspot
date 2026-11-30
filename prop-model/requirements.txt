@@ -8,6 +8,9 @@ nfl_data_py>=0.3.0
 # Python >= 3.13, where nfl_data_py can't install). Used to be undeclared,
 # which made live runs die with ModuleNotFoundError on lean venvs.
 requests>=2.31
+# Keyless DraftKings prop lines (propmodel/dk_props) — the DK sportscontent
+# endpoint sits behind an Akamai bot wall that needs Chrome TLS impersonation.
+curl_cffi>=0.17
 
 # dev / test
 pytest>=8.0
