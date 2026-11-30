@@ -270,6 +270,15 @@ site never keeps a second copy.
   `next start` only picks up a new bundle on restart. The public instance runs
   `next start` on **port 3010** (`PORT` in the pm2 env) because the app is
   published under a sub-path — see [Public URL](#public-url).
+- **Auto-deploy (push to prod)**: `main` and `master` in both mirrors
+  (`rpr93-dev/Fanspot`, `Khanna-Consulting/Fanspot`) are prod. Each repo has a
+  `push` webhook to `POST /fanspot/api/deploy`; the route verifies the
+  `DEPLOY_WEBHOOK_SECRET` HMAC and runs `scripts/deploy.sh`. A 5-minute
+  `deploy.sh --poll` cron is the safety net if a delivery is missed. The script
+  fetches both remotes, fast-forwards to the pushed commit, moves
+  `prop-model/.venv` aside, runs `npm ci` when the lockfile changed, builds, and
+  restarts pm2 — rolling back and rebuilding the previous commit if the build
+  fails. Logs: `.deploy/deploy.log`.
 
 ## Public URL
 

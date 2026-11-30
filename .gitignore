@@ -27,5 +27,17 @@ src/lib/fantasy/__tests__/real-data-validation.test.ts
 prop-model/daily-warm.log
 prop-model/line-refresh.log
 
-# self-hosted external services (e.g. f1-live-api SignalR bridge)
-.external/
+# Self-hosted external services. The f1-live-api SignalR bridge is vendored so
+# the repo carries every pipeline it runs, but its deps and live-session state
+# stay out of git (it rewrites those files while a session is live).
+.external/*
+!.external/f1-live-api/
+.external/f1-live-api/node_modules/
+.external/f1-live-api/.claude/
+.external/f1-live-api/src/data/results/
+.external/f1-live-api/src/data/last_state.json
+.external/f1-live-api/src/data/calendar_2026_dynamic.json
+.external/f1-live-api/*.log
+
+# auto-deploy lock/log/state
+.deploy/
