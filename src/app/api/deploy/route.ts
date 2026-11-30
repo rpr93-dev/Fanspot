@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { spawn } from 'child_process'
+import { chmodSync, copyFileSync, mkdirSync } from 'fs'
 import path from 'path'
 
 /**
@@ -74,8 +75,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'invalid sha' }, { status: 400 })
   }
 
-  const script = path.join(process.cwd(), 'scripts', 'deploy.sh')
-  const child = spawn(script, [repo, after, ref], {
+  // Run from a stable copy: the deploy checks out a new commit, which would
+  // otherwise rewrite this script while bash is still reading it.
+  const stateDir = path.join(process.cwd(), '.deploy')
+  mkdirSync(stateDir, { recursive: true })
+  const runner = path.join(stateDir, `deploy-${after.slice(0, 12)}.sh`)
+  copyFileSync(path.join(process.cwd(), 'scripts', 'deploy.sh'), runner)
+  chmodSync(runner, 0o755)
+
+  const child = spawn(runner, [repo, after, ref], {
     cwd: process.cwd(),
     detached: true,
     stdio: 'ignore',

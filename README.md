@@ -237,7 +237,7 @@ site never keeps a second copy.
 
 - **Capture**: `prop-model/line_refresh.py` sweeps every pre-game slate within
   `--hours 168` (NFL via `/api/schedule-week`, NBA/NHL/MLB via ESPN's
-  scoreboard), scrapes each game, and appends one snapshot per game. Cron:
+  scoreboard), pulls DK lines for each game, and appends one snapshot per game. Cron:
   `0 * * * * /home/kc-llm/Fanspot/prop-model/line-refresh.sh` (installed in the
   `kc-llm` crontab). The game page also banks at most one snapshot per hour for
   the game on screen (`panel-hourly`). Captures are capped at 200 per game.

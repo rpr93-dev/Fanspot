@@ -137,7 +137,7 @@ restore_venv() {
 trap restore_venv EXIT
 if [ -d "$VENV" ]; then mv "$VENV" "$VENV_TMP"; VENV_MOVED=1; fi
 
-build() { ( cd "$ROOT" && NEXT_TELEMETRY_DISABLED=1 "$NPM" run build ); }
+build() { ( cd "$ROOT" && rm -rf .next && NEXT_TELEMETRY_DISABLED=1 "$NPM" run build ); }
 
 if build >>"$LOG" 2>&1; then
   restore_venv
