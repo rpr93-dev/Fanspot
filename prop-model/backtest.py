@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from propmodel.data_pipeline import (
+    strictly_before,
     COL_POSITION,
     COL_SEASON,
     COL_WEEK,
@@ -156,14 +157,14 @@ def run_stat(weekly: pd.DataFrame
     pos_mask = weekly[COL_POSITION].isin(spec.positions)
 
     def prior_as_of(wk: int) -> float | None:
-        m = pos_mask & ((weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk))
+        m = pos_mask & (strictly_before(weekly, season, wk))
         v = row_vals[m].dropna().astype(float)
         return float(v.mean()) if len(v) else None
 
     evals: list[Eval] = []
     for s in eligible_sample(weekly, stat_key, season):
         pid, wk = s["player_id"], s["week"]
-        hist_frame = weekly[(weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk)]
+        hist_frame = weekly[strictly_before(weekly, season, wk)]
         hist = fetch_player_history(pid, spec, n_games=n_games,
                                     seasons=history_seasons, fetcher=lambda _: hist_frame)
 

@@ -55,6 +55,7 @@ import numpy as np
 import pandas as pd
 
 from propmodel.data_pipeline import (
+    strictly_before,
     COL_GAMEDAY,
     COL_POSITION,
     COL_SEASON,
@@ -151,7 +152,7 @@ def evaluate(weekly: pd.DataFrame, seasons: list[int], weights: ModelWeights,
 
         for s in sample_rows(weekly, stat_key, seasons, per_week_cap, first_week, last_week, seed):
             pid, season, wk = s["player_id"], s["season"], s["week"]
-            hist_frame = weekly[(weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk)]
+            hist_frame = weekly[strictly_before(weekly, season, wk)]
             hist = fetch_player_history(pid, spec, n_games=n_games, seasons=seasons,
                                         fetcher=lambda _: hist_frame)
             row = weekly[(weekly["player_id"] == pid) & (weekly[COL_SEASON] == season)
@@ -171,7 +172,7 @@ def evaluate(weekly: pd.DataFrame, seasons: list[int], weights: ModelWeights,
             opp_f = ({"factor": float(opp_row.iloc[0]["ratio"]), "available": True}
                      if len(opp_row) else {"factor": 1.0})
 
-            m = pos_mask & ((weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk))
+            m = pos_mask & (strictly_before(weekly, season, wk))
             pv = row_vals[m].dropna().astype(float)
             prior = float(pv.mean()) if len(pv) else None
 

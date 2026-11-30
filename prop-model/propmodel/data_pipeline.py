@@ -124,6 +124,17 @@ class PlayerHistory:
         return "\n".join(lines)
 
 
+def strictly_before(frame: pd.DataFrame, season: int, week: int) -> pd.Series:
+    """Row mask for games strictly before (season, week).
+
+    The walk-forward harnesses used ``(season < S) | (week < W)``, which also
+    admits LATER seasons' early weeks (2024 wk 1-9 for a 2023 wk-10 row) when
+    several seasons are loaded — look-ahead leakage. Use this instead.
+    """
+    s = frame[COL_SEASON]
+    return (s < season) | ((s == season) & (frame[COL_WEEK] < week))
+
+
 def _iso(value) -> str | None:
     if value is None or pd.isna(value):
         return None

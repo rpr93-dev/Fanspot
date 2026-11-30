@@ -1,0 +1,257 @@
+"""Simulated betting tracker: lock policy, immutability, dedupe, settlement,
+corrections, version separation, backfill restrictions (synthetic records only)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from propmodel import tracker as T
+from propmodel.v4 import distributions as D
+
+KICK = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
+KEY = "20261129|DET|GB"
+
+
+def _iso(dt):
+    return dt.isoformat()
+
+
+def _game(pre_at=KICK - timedelta(hours=20), with_prices=True, v4=True, lines=None):
+    row = {"player": "Jared Goff", "stat": "passing_yards", "team": "DET", "projection": 262.0,
+           "pred_sd": 60.0, "confidence": "medium"}
+    row2 = {"player": "Jahmyr Gibbs", "stat": "rushing_yards", "team": "DET", "projection": 70.0,
+            "pred_sd": 25.0, "confidence": "medium"}
+    row3 = {"player": "Josh Jacobs", "stat": "tds", "team": "GB", "projection": 0.8, "pred_sd": 0.8}
+    if with_prices:
+        row.update({"line": 245.5, "over": -115, "under": -105, "book": "DraftKings"})
+        row2.update({"line": 74.5, "over": -110, "under": -110, "book": "DraftKings"})
+    v4rows = []
+    if v4:
+        v4rows = [
+            {**row, "projection": 255.0, "v4": {"dist": D.gamma_from_moments(255, 70), "flags": []}},
+            {**row2, "projection": 66.0, "v4": {"dist": D.gamma_from_moments(66, 28), "flags": []}},
+        ]
+    return {
+        "eventDate": "20261129", "team": "DET", "opponent": "GB", "kickoff": _iso(KICK),
+        "pre": {"recordedAt": _iso(pre_at), "rows": [row, row2, row3], "meta": {"v4Rows": v4rows}},
+        "live": [], "lines": lines or [], "finalLines": None,
+    }
+
+
+def _final(game, rows):
+    game["live"].append({"quarters": 4, "state": "post", "final": True, "rows": rows,
+                         "recordedAt": _iso(KICK + timedelta(hours=3, minutes=30))})
+    return game
+
+
+def _empty():
+    return {"version": 1, "picks": {}, "byGame": {}, "log": []}
+
+
+# ── profit math ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("status,odds,profit", [
+    ("won", -110, 90.91), ("won", -125, 80.0), ("won", 120, 120.0),
+    ("lost", -110, -100.0), ("lost", 150, -100.0), ("push", -110, 0.0), ("void", -110, 0.0),
+    ("pending", -110, None), ("awaiting_verification", -110, None),
+])
+def test_pick_profit(status, odds, profit):
+    assert T.pick_profit({"status": status, "odds": odds, "stake": 100}) == profit
+
+
+def test_profit_scales_with_stake():
+    assert T.pick_profit({"status": "won", "odds": -110, "stake": 100}, stake=25) == pytest.approx(22.73, abs=0.01)
+
+
+# ── lock ────────────────────────────────────────────────────────────────────
+
+def test_lock_creates_versioned_picks_and_skips_untracked_stats():
+    data = _empty()
+    s = T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
+    picks = list(data["picks"].values())
+    assert s["created"] == 4  # 2 tracked rows x 2 versions; the anytime-TD row is excluded
+    assert {p["modelVersion"] for p in picks} == {"v3", "v4"}
+    assert all(p["stat"] in T.TRACKED_STATS for p in picks)
+    goff3 = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
+    assert goff3["side"] == "over" and goff3["odds"] == -115 and goff3["oddsSource"] == "snapshot_row"
+    assert goff3["predictionAt"] < goff3["kickoff"]
+
+
+def test_lock_is_idempotent_and_never_rewrites():
+    data = _empty()
+    T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
+    before = json.dumps(data["picks"], sort_keys=True)
+    # Odds and projection changed afterwards (model refresh / line move):
+    g2 = _game()
+    g2["pre"]["rows"][0].update({"projection": 200.0, "line": 260.5, "over": 120, "under": -140})
+    s = T.lock_game(data, KEY, g2, now=KICK - timedelta(hours=1))
+    assert s["created"] == 0 and s["existing"] == 4
+    assert json.dumps(data["picks"], sort_keys=True) == before
+
+
+def test_prediction_after_kickoff_is_never_tracked():
+    data = _empty()
+    s = T.lock_game(data, KEY, _game(pre_at=KICK + timedelta(minutes=5)), now=KICK + timedelta(hours=1))
+    assert s["skipped"] == "prediction_after_kickoff" and not data["picks"]
+
+
+def test_unknown_kickoff_is_not_locked():
+    g = _game()
+    g["kickoff"] = None
+    data = _empty()
+    assert T.lock_game(data, KEY, g)["skipped"] == "kickoff_unknown"
+
+
+def test_unpriced_rows_wait_pre_kickoff_then_use_pre_kickoff_capture_only():
+    snaps = [
+        {"recordedAt": _iso(KICK - timedelta(hours=10)), "lines": [
+            {"player": "Jared Goff", "stat": "pass_yds", "line": 250.5, "over": -110, "under": -110, "book": "draftkings"}]},
+        {"recordedAt": _iso(KICK + timedelta(minutes=30)), "lines": [  # in-play: must be ignored
+            {"player": "Jared Goff", "stat": "pass_yds", "line": 180.5, "over": -110, "under": -110, "book": "draftkings"}]},
+    ]
+    g = _game(with_prices=False, v4=False, lines=snaps)
+    data = _empty()
+    T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
+    p = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
+    assert p["line"] == 250.5 and p["oddsSource"] == "line_capture_after"
+    # Gibbs never had a price: pre-kickoff runs leave it for a later capture.
+    assert T.pick_id("v3", KEY, "Jahmyr Gibbs", "rushing_yards") not in data["picks"]
+
+
+def test_backfill_records_unpriced_prediction_as_excluded_never_invents_odds():
+    data = _empty()
+    T.lock_game(data, KEY, _game(with_prices=False, v4=False), now=KICK + timedelta(days=3), origin="backfill")
+    p = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
+    assert p["excluded"] == "missing_recorded_odds" and p["odds"] is None and p["side"] is None
+    assert p["origin"] == "backfill"
+
+
+def test_ambiguous_capture_with_two_lines_is_not_used():
+    snaps = [{"recordedAt": _iso(KICK - timedelta(hours=3)), "lines": [
+        {"player": "Jared Goff", "stat": "passing_yards", "line": 250.5, "over": -110, "under": -110, "book": "DraftKings"},
+        {"player": "Jared Goff", "stat": "passing_yards", "line": 270.5, "over": 140, "under": -180, "book": "DraftKings"}]}]
+    data = _empty()
+    T.lock_game(data, KEY, _game(with_prices=False, v4=False, lines=snaps), now=KICK - timedelta(hours=1))
+    assert T.pick_id("v3", KEY, "Jared Goff", "passing_yards") not in data["picks"]
+
+
+def test_v3_headline_top3_and_v4_headline_may_be_empty():
+    data = _empty()
+    T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
+    v3 = [p for p in data["picks"].values() if p["modelVersion"] == "v3"]
+    assert sum(p["headline"] for p in v3) == min(3, len(v3))
+    v4 = [p for p in data["picks"].values() if p["modelVersion"] == "v4"]
+    assert all(isinstance(p["headline"], bool) for p in v4)
+
+
+# ── settle ──────────────────────────────────────────────────────────────────
+
+def _locked():
+    data = _empty()
+    g = _game()
+    T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
+    return data, g
+
+
+def test_settle_win_loss_and_idempotent():
+    data, g = _locked()
+    _final(g, {"Jared Goff": {"passing_yards": 301, "rushing_yards": 4},
+               "Jahmyr Gibbs": {"rushing_yards": 74, "receiving_yards": 20}})
+    now = KICK + timedelta(hours=5)
+    r1 = T.settle_game(data, KEY, g, now=now)
+    snap = json.dumps(data["picks"], sort_keys=True)
+    r2 = T.settle_game(data, KEY, g, now=now + timedelta(hours=1))
+    assert r1["changed"] == 4 and r2["changed"] == 0
+    assert json.dumps(data["picks"], sort_keys=True) == snap
+    goff = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
+    assert goff["status"] == "won" and T.pick_profit(goff) == pytest.approx(86.96, abs=0.01)
+
+
+def test_integer_line_push():
+    p = {"side": "over", "line": 74.0}
+    assert T.outcome("over", 74.0, 74.0) == "push"
+    assert T.outcome("under", 74.5, 74.0) == "won"
+
+
+def test_missing_stat_is_awaiting_not_zero():
+    data, g = _locked()
+    _final(g, {"Jared Goff": {"passing_yards": 280}, "Jahmyr Gibbs": {"rushing_yards": None, "receiving_yards": None}})
+    T.settle_game(data, KEY, g, now=KICK + timedelta(hours=5))
+    gibbs = data["picks"][T.pick_id("v3", KEY, "Jahmyr Gibbs", "rushing_yards")]
+    assert gibbs["status"] == "awaiting_verification" and gibbs["actual"] is None
+    assert T.pick_profit(gibbs) is None
+
+
+def test_no_final_stays_pending_then_awaiting():
+    data, g = _locked()
+    T.settle_game(data, KEY, g, now=KICK + timedelta(hours=4))
+    assert {p["status"] for p in data["picks"].values()} == {"pending"}
+    T.settle_game(data, KEY, g, now=KICK + timedelta(hours=40))
+    assert {p["status"] for p in data["picks"].values()} == {"awaiting_verification"}
+
+
+def test_canceled_void_postponed_awaiting():
+    data, g = _locked()
+    T.settle_game(data, KEY, g, game_status="canceled", now=KICK + timedelta(hours=5))
+    assert {p["status"] for p in data["picks"].values()} == {"void"}
+    data, g = _locked()
+    T.settle_game(data, KEY, g, game_status="postponed", now=KICK + timedelta(hours=5))
+    assert {p["status"] for p in data["picks"].values()} == {"awaiting_verification"}
+
+
+def test_official_stat_correction_resettles_without_double_counting():
+    data, g = _locked()
+    _final(g, {"Jared Goff": {"passing_yards": 246}, "Jahmyr Gibbs": {"rushing_yards": 80}})
+    T.settle_game(data, KEY, g, now=KICK + timedelta(hours=5))
+    goff = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
+    assert goff["status"] == "won"
+    official = {("jared goff", "passing_yards"): 244.0, ("jahmyr gibbs", "rushing_yards"): 80.0}
+    T.settle_game(data, KEY, g, official=official, now=KICK + timedelta(days=2))
+    T.settle_game(data, KEY, g, official=official, now=KICK + timedelta(days=3))
+    assert goff["status"] == "lost" and goff["actual"] == 244.0
+    assert len(goff["corrections"]) == 1 and goff["corrections"][0]["from"] == 246
+    assert T.pick_profit(goff) == -100.0
+
+
+def test_settlement_never_touches_locked_fields():
+    data, g = _locked()
+    locked = {pid: {k: p[k] for k in T.LOCKED_FIELDS if k in p} for pid, p in data["picks"].items()}
+    _final(g, {"Jared Goff": {"passing_yards": 100}, "Jahmyr Gibbs": {"rushing_yards": 10}})
+    T.settle_game(data, KEY, g, now=KICK + timedelta(hours=5))
+    for pid, p in data["picks"].items():
+        assert {k: p[k] for k in T.LOCKED_FIELDS if k in p} == locked[pid]
+
+
+def test_versions_are_independent_records():
+    data, _ = _locked()
+    a = T.pick_id("v3", KEY, "Jared Goff", "passing_yards")
+    b = T.pick_id("v4", KEY, "Jared Goff", "passing_yards")
+    assert a != b and data["picks"][a]["modelVersion"] == "v3" and data["picks"][b]["modelVersion"] == "v4"
+
+
+def test_run_lock_and_settle_file_roundtrip(tmp_path: Path):
+    ledger = tmp_path / "ledger.json"
+    tracker = tmp_path / "tracker.json"
+    g = _game()
+    ledger.write_text(json.dumps({"version": 1, "games": {KEY: g}}))
+    out = T.run_lock(ledger, tracker, now=KICK - timedelta(hours=1))
+    assert out["results"][0]["created"] == 4
+    out2 = T.run_lock(ledger, tracker, now=KICK - timedelta(minutes=30))
+    assert out2["results"][0]["created"] == 0
+    _final(g, {"Jared Goff": {"passing_yards": 200}, "Jahmyr Gibbs": {"rushing_yards": 90}})
+    ledger.write_text(json.dumps({"version": 1, "games": {KEY: g}}))
+    T.run_settle(ledger, tracker, now=KICK + timedelta(hours=6))
+    data = T.read_tracker(tracker)
+    assert {p["status"] for p in data["picks"].values()} <= {"won", "lost"}
+    assert not (tracker.parent / "tracker.json.lock").exists()
+
+
+def test_week_start_groups_thursday_to_monday():
+    thu = datetime(2026, 11, 27, 1, 20, tzinfo=timezone.utc)   # Thu night ET
+    mon = datetime(2026, 12, 1, 1, 15, tzinfo=timezone.utc)    # Mon night ET
+    assert T.week_start(thu) == T.week_start(mon) == "2026-11-24"
+    assert T.nfl_season(datetime(2027, 1, 5, tzinfo=timezone.utc)) == 2026

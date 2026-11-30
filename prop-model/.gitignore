@@ -23,3 +23,6 @@ eval_out/
 # Local config / secrets
 .env
 .env.*
+
+# Simulated betting tracker store (picks locked pre-kickoff + settlements)
+tracker/

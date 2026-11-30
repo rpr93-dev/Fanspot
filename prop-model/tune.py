@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from propmodel.data_pipeline import (
+    strictly_before,
     COL_POSITION,
     COL_SEASON,
     COL_WEEK,
@@ -120,7 +121,7 @@ def build_evals(weekly: pd.DataFrame, stat_key: str, seasons: list[int],
         # Position prior per week (strictly-prior games only).
         priors: dict[int, float | None] = {}
         for wk in weeks:
-            m = pos_mask & ((weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk))
+            m = pos_mask & (strictly_before(weekly, season, wk))
             v = row_vals[m].dropna().astype(float)
             priors[wk] = float(v.mean()) if len(v) else None
 
@@ -139,7 +140,7 @@ def build_evals(weekly: pd.DataFrame, stat_key: str, seasons: list[int],
         evals = []
         for s in _eligible_sample(weekly, stat_key, season):
             pid, wk, opp = s["player_id"], s["week"], s["opponent"]
-            hist_frame = weekly[(weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk)]
+            hist_frame = weekly[strictly_before(weekly, season, wk)]
             hist = fetch_player_history(pid, spec, n_games=n_games,
                                         seasons=history_seasons, fetcher=lambda _: hist_frame)
             row = weekly[(weekly["player_id"] == pid) & (weekly[COL_SEASON] == season)

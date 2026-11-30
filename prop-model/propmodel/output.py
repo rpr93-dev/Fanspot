@@ -24,6 +24,10 @@ TABLE_COLUMNS = [
     "p10", "p25", "p50", "p75", "p90", "pred_sd",
     "effective_sample_size", "confidence_score", "role_factor", "recent_form_factor",
     "expected_volume", "expected_volume_source", "warnings",
+    # Model versioning (2026-11, V4): "v3" rows are byte-compatible with the
+    # old schema; "v4" rows additionally carry the `v4` block (distribution,
+    # flags, market/pick when a priced line was supplied).
+    "model_version", "v4",
 ]
 
 
@@ -31,6 +35,8 @@ def projections_table(
     projections: list[Projection | FullProjection],
     as_of: date | None = None,
     data_through: date | None = None,
+    versions: list[str] | None = None,
+    v4_blocks: list[dict | None] | None = None,
 ) -> pd.DataFrame:
     """One row per projection with the dashboard schema.
 
@@ -41,7 +47,7 @@ def projections_table(
     """
     stamp = data_through or as_of or date.today()
     rows = []
-    for p in projections:
+    for i, p in enumerate(projections):
         d = p.to_dict()
         rows.append({
             "player": d["player"],
@@ -76,6 +82,8 @@ def projections_table(
             # Native list: the JSON writer serializes it as an array for the
             # dashboard. The CSV branch stringifies it (see write_table).
             "warnings": d.get("warnings") or None,
+            "model_version": (versions[i] if versions else "v3"),
+            "v4": (v4_blocks[i] if v4_blocks else None),
         })
     return pd.DataFrame(rows, columns=TABLE_COLUMNS)
 

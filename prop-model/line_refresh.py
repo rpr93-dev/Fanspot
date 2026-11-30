@@ -39,6 +39,19 @@ GET_TIMEOUT = 60
 MAX_RETRIES = 8
 PACING_SECONDS = 0.4
 
+# NFL ledger keys use the fantasy abbreviations (the panel's ledgerPair); ESPN
+# differs only for Washington. Without this the hourly snapshots for WSH games
+# were banked under a key the game page never reads.
+NFL_LEDGER_ABBR = {"WSH": "WAS"}
+
+
+def ledger_pair(g):
+    a, h = g["away"].upper(), g["home"].upper()
+    if g.get("sport") == "NFL":
+        a, h = NFL_LEDGER_ABBR.get(a, a), NFL_LEDGER_ABBR.get(h, h)
+    return sorted([a, h])
+
+
 # ESPN scoreboard league paths for the non-NFL sports (schedule-week is NFL-only).
 SCOREBOARD_SPORTS = {
     "NBA": "basketball/nba",
@@ -129,7 +142,7 @@ def _flatten_scrape(results):
     return rows
 
 
-def _classify(events, now, horizon, pre_games, final_games, seen, sport):
+def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=None, voided=None):
     for e in events or []:
         try:
             kick = dt.datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
@@ -146,7 +159,10 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport):
         state = ((e.get("status") or {}).get("type") or {}).get("name", "")
         game = {"eventId": str(e["id"]), "date": e["date"][:10].replace("-", ""),
                 "away": abbr["away"], "home": abbr["home"], "sport": sport,
-                "kickoff": e["date"]}
+                "kickoff": e["date"], "week": week}
+        if voided is not None and ("POSTPONED" in str(state).upper() or "CANCEL" in str(state).upper()):
+            voided.append({**game, "status": "canceled" if "CANCEL" in str(state).upper() else "postponed"})
+            continue
         if "FINAL" in str(state).upper():
             # Only finalize games that ended recently (past 3 days) — older
             # games are long graded and need no hourly attention.
@@ -168,7 +184,7 @@ def main() -> int:
     horizon = now + dt.timedelta(hours=args.hours)
     print(f"[lines] {now.isoformat()} window -> {horizon.isoformat()}", flush=True)
 
-    pre_games, final_games = [], []
+    pre_games, final_games, voided = [], [], []
     seen = set()
 
     # NFL: weekly slates (current + next two).
@@ -186,7 +202,9 @@ def main() -> int:
                 except Exception as e:
                     print(f"[lines] schedule-week week={w} failed: {e}", flush=True)
         for b in boards:
-            _classify(b.get("events", []), now, horizon, pre_games, final_games, seen, "NFL")
+            wk = b.get("week") if isinstance(b.get("week"), int) else None
+            _classify(b.get("events", []), now, horizon, pre_games, final_games, seen, "NFL",
+                      week=wk, voided=voided)
 
     # NBA/NHL/MLB: ESPN scoreboard, one call per day in the window.
     days = args.hours // 24 + 1
@@ -225,7 +243,7 @@ def main() -> int:
                 fail += 1
                 continue
             # Canonical key: sorted pair so both team pages share one record.
-            t1, t2 = sorted([g["away"].upper(), g["home"].upper()])
+            t1, t2 = ledger_pair(g)
             led = post(args.base, "/api/prop-ledger",
                        {"action": "lines", "team": t1, "opponent": t2,
                         "eventDate": g["date"],
@@ -236,6 +254,17 @@ def main() -> int:
                 raise RuntimeError(f"ledger rejected: {led}")
             print(f"[lines] snapshot {tag}: {len(rows)} lines", flush=True)
             ok += 1
+            if g["sport"] == "NFL":
+                # Simulated tracker: lock picks from the stored pre-kickoff
+                # snapshot + this banked capture (idempotent; never re-prices).
+                try:
+                    tr = post(args.base, "/api/prop-tracker",
+                              {"action": "lock", "team": t1, "opponent": t2, "eventDate": g["date"],
+                               "week": g.get("week"), "eventId": g.get("eventId")}, timeout=120)
+                    made = sum(r.get("created", 0) for r in tr.get("results", []))
+                    print(f"[tracker] lock {tag}: {made} new picks", flush=True)
+                except Exception as e:
+                    print(f"[tracker] lock {tag} FAILED: {e}", flush=True)
         except Exception as e:
             print(f"[lines] {tag} FAILED: {e}", flush=True)
             fail += 1
@@ -243,7 +272,7 @@ def main() -> int:
     for g in final_games:
         tag = f"{g['sport']} {g['away']}@{g['home']} {g['date']}"
         try:
-            t1, t2 = sorted([g["away"].upper(), g["home"].upper()])
+            t1, t2 = ledger_pair(g)
             fin = post(args.base, "/api/prop-ledger",
                        {"action": "finalize", "team": t1, "opponent": t2,
                         "eventDate": g["date"]},
@@ -253,6 +282,30 @@ def main() -> int:
         except Exception as e:
             print(f"[lines] finalize {tag} FAILED: {e}", flush=True)
             fail += 1
+        if g["sport"] == "NFL":
+            try:
+                t1, t2 = ledger_pair(g)
+                # Lock first (backfills any priced pre-kickoff record a missed
+                # hour skipped), then settle; both are idempotent.
+                post(args.base, "/api/prop-tracker", {"action": "lock", "team": t1, "opponent": t2,
+                     "eventDate": g["date"], "week": g.get("week"), "eventId": g.get("eventId")}, timeout=120)
+                tr = post(args.base, "/api/prop-tracker", {"action": "settle", "team": t1, "opponent": t2,
+                          "eventDate": g["date"]}, timeout=120)
+                ch = sum(r.get("changed", 0) for r in tr.get("results", []))
+                print(f"[tracker] settle {tag}: {ch} picks updated", flush=True)
+            except Exception as e:
+                print(f"[tracker] settle {tag} FAILED: {e}", flush=True)
+
+    # Postponed / canceled NFL games: settle with the game status (canceled =>
+    # void; postponed => awaiting verification, never auto-voided).
+    for g in voided:
+        try:
+            t1, t2 = ledger_pair(g)
+            post(args.base, "/api/prop-tracker", {"action": "settle", "team": t1, "opponent": t2,
+                 "eventDate": g["date"], "gameStatus": g["status"]}, timeout=120)
+            print(f"[tracker] {g['status']} {g['away']}@{g['home']} {g['date']}", flush=True)
+        except Exception as e:
+            print(f"[tracker] status settle FAILED: {e}", flush=True)
 
     print(f"[lines] done: {ok} snapshotted, {fail} failed", flush=True)
     return 0 if fail == 0 else 2

@@ -156,8 +156,12 @@ def test_projections_table_schema():
         "p10", "p25", "p50", "p75", "p90", "pred_sd",
         "effective_sample_size", "confidence_score", "role_factor", "recent_form_factor",
         "expected_volume", "expected_volume_source", "warnings",
+        # V4 migration: appended (existing column order unchanged); V3 rows
+        # carry model_version="v3" and v4=None.
+        "model_version", "v4",
     ]
     row = df.iloc[0]
+    assert row["model_version"] == "v3" and row["v4"] is None
     assert row["my_projection"] == 232.5
     assert row["market_line"] is None and row["edge"] is None  # deferred
     assert row["last_updated"].startswith("2026-08-18")

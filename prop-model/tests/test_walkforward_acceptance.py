@@ -18,7 +18,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from propmodel.data_pipeline import (  # noqa: E402
+from propmodel.data_pipeline import (
+    strictly_before,  # noqa: E402
     COL_POSITION,
     COL_SEASON,
     COL_WEEK,
@@ -93,7 +94,7 @@ def _walk(weekly: pd.DataFrame, stat_key: str, season: int, weights: ModelWeight
 
     for s in _sample(weekly, spec, season):
         pid, wk = s["player_id"], s["week"]
-        hist_frame = weekly[(weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk)]
+        hist_frame = weekly[strictly_before(weekly, season, wk)]
         hist = fetch_player_history(pid, spec, n_games=8, seasons=[season],
                                     fetcher=lambda _: hist_frame)
         row = weekly[(weekly["player_id"] == pid) & (weekly[COL_SEASON] == season)
@@ -110,7 +111,7 @@ def _walk(weekly: pd.DataFrame, stat_key: str, season: int, weights: ModelWeight
         opp_row = rates[rates["team"] == s["opponent"].upper()] if not rates.empty else rates
         opp_f = {"factor": float(opp_row.iloc[0]["ratio"]), "available": True} if len(opp_row) else {"factor": 1.0}
 
-        m = pos_mask & ((weekly[COL_SEASON] < season) | (weekly[COL_WEEK] < wk))
+        m = pos_mask & (strictly_before(weekly, season, wk))
         pv = row_vals[m].dropna().astype(float)
         prior = float(pv.mean()) if len(pv) else None
 

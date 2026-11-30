@@ -22,7 +22,13 @@ import {
  *   { targets: [{ player, stat, team, opponent }, ...],
  *     sport?: 'nfl' | 'nba',   // NBA runs the minutes-x-rate model (points/rebounds/assists/threes)
  *     lines?: { [team]: { total, spread, favorite } },
- *     eventDate?: "YYYYMMDD" }   // projections use only data before this date
+ *     eventDate?: "YYYYMMDD",    // projections use only data before this date
+ *     modelVersion?: 'v3' | 'v4' | 'both' }  // NFL only; default v3 (unchanged)
+ *
+ * With modelVersion 'both' (or 'v4') the response adds `projectionsV4`: the
+ * same targets projected by V4 (propmodel/v4), each row carrying a `v4` block
+ * (predictive distribution, flags, config hash). `projections` stays V3 so
+ * existing consumers are unaffected.
  *
  * Shells out to the venv CLI (`python -m propmodel.cli --input ... --output ...`),
  * which reads the nflverse weekly file from its disk cache at prop-model/cache
@@ -177,21 +183,32 @@ export async function POST(request: Request) {
   // see post-kickoff news. Per-target role/status hints ride along in `targets`.
   const depthChart = Array.isArray(body?.depthChart) ? body.depthChart : null
   const preseason = !!body?.preseason
+  const modelVersion = sport === 'nfl' && (body?.modelVersion === 'both' || body?.modelVersion === 'v4')
+    ? body.modelVersion as 'both' | 'v4'
+    : 'v3'
   const cacheKey = resultCacheKey({
     targets: normalizeTargets(targets),
-    sport, asOf, dataSource, weightsPath, lines: normLines, preseason,
+    sport, asOf, dataSource, weightsPath, lines: normLines, preseason, modelVersion,
     depthChart: depthChart ? JSON.stringify(depthChart) : null,
   })
 
-  const cached = getFreshResult(cacheKey)
-  if (cached) {
-    return NextResponse.json({ projections: cached.projections, source: 'prop-model', cached: true })
+  const respond = (rows: unknown[], cached: boolean) => {
+    const v3 = (rows as any[]).filter((r) => (r?.model_version ?? 'v3') === 'v3')
+    const v4 = (rows as any[]).filter((r) => r?.model_version === 'v4')
+    return NextResponse.json({
+      projections: modelVersion === 'v4' ? v4 : v3,
+      ...(modelVersion !== 'v3' ? { projectionsV4: v4 } : {}),
+      source: 'prop-model',
+      ...(cached ? { cached: true } : {}),
+    })
   }
+  const cached = getFreshResult(cacheKey)
+  if (cached) return respond(cached.projections, true)
   const inflight = resultInFlight.get(cacheKey)
   if (inflight) {
     try {
       const { projections } = await inflight
-      return NextResponse.json({ projections, source: 'prop-model', cached: true })
+      return respond(projections, true)
     } catch {
       // The owner maps the failure to a response below; fall through and join
       // a fresh attempt rather than duplicating the error mapping here.
@@ -217,6 +234,7 @@ export async function POST(request: Request) {
       } else {
         args.push('--data-source', dataSource)
         if (weightsPath) args.push('--weights-json', weightsPath)
+        if (modelVersion !== 'v3') args.push('--model-version', modelVersion)
       }
       if (asOf) args.push('--as-of', asOf)
       if (depthChart) {
@@ -270,6 +288,8 @@ export async function POST(request: Request) {
       last_updated: r.last_updated ?? null,
       reliability: r.reliability ?? 0,
       pred_sd: r.pred_sd ?? null,
+      model_version: r.model_version ?? 'v3',
+      ...(r.v4 && typeof r.v4 === 'object' ? { v4: r.v4 } : {}),
     }))
     return { projections }
     } finally {
@@ -282,7 +302,7 @@ export async function POST(request: Request) {
   try {
     const { projections } = await owned
     setResult(cacheKey, projections)
-    return NextResponse.json({ projections, source: 'prop-model' })
+    return respond(projections, false)
   } catch (err: any) {
     const detail = (err?.stderr || err?.message || String(err)).toString()
     console.error('[prop-model] run failed:', detail.slice(-2000))

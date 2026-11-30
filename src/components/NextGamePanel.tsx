@@ -8,6 +8,11 @@ import { isOutTier, parseRosterInjuries, teamQbs } from '@/lib/injury'
 import { computeOverUnderEdge, EDGE_STYLES, formatPrice, normalizePlayerName, pickConfidencePct } from '@/lib/propEdge'
 import { PlayerProjections, type BookPlayer, type ProjectionRow } from '@/components/PlayerProjections'
 import { PropTableLegend } from '@/components/PropTableLegend'
+import { PropTracker } from '@/components/PropTracker'
+import { selectPickV4, type V4Dist } from '@/lib/propDist'
+
+/** Prop-model version shown by default (V3 until Muse validates V4). */
+const DEFAULT_MODEL_VERSION: 'v3' | 'v4' = process.env.NEXT_PUBLIC_PROP_MODEL_VERSION === 'v4' ? 'v4' : 'v3'
 
 interface PropLine {
   market: string
@@ -107,6 +112,9 @@ interface ModelProjection {
   over?: number | null
   under?: number | null
   books?: number
+  model_version?: string
+  /** V4 rows only: predictive distribution + row flags (propmodel/v4). */
+  v4?: { dist?: V4Dist | null; flags?: string[]; blocking_flags?: string[]; config_hash?: string } | null
 }
 
 const INJURY_LABEL: Record<string, string> = {
@@ -309,6 +317,8 @@ export default function NextGamePanel({
 
   // ---- Prop Model (Python pipeline) ----
   const [modelResults, setModelResults] = useState<ModelProjection[] | null>(null)
+  const [modelResultsV4, setModelResultsV4] = useState<ModelProjection[] | null>(null)
+  const [displayVersion, setDisplayVersion] = useState<'v3' | 'v4'>(DEFAULT_MODEL_VERSION)
   const [modelLoading, setModelLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
   const [modelRunDate, setModelRunDate] = useState<string | null>(null)
@@ -450,16 +460,18 @@ export default function NextGamePanel({
       const res = await apiFetch('/api/prop-model', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targets, lines: buildLines(), preseason: !!isPreseason, eventDate, ...(isNbaModel ? { sport: 'nba' } : {}) }),
+        body: JSON.stringify({ targets, lines: buildLines(), preseason: !!isPreseason, eventDate, ...(isNbaModel ? { sport: 'nba' } : { modelVersion: 'both' }) }),
         signal: AbortSignal.timeout(180000),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? `Model API returned ${res.status}`)
       const projs = Array.isArray(json.projections) ? json.projections : []
       setModelResults(projs)
+      const projsV4 = Array.isArray(json.projectionsV4) ? json.projectionsV4 : []
+      setModelResultsV4(projsV4.length ? projsV4 : null)
       // Persist the pre-game snapshot once per game (the ledger replaces, never
       // appends, so a repeat run can't create a second "pre" — runs-once rule).
-      recordPreSnapshot(projs)
+      recordPreSnapshot(projs, projsV4)
     } catch (e: any) {
       setModelError(e?.message ?? 'Model run failed')
     } finally {
@@ -577,7 +589,7 @@ export default function NextGamePanel({
   }
 
   // Save the pre-game projection snapshot (skipped when one already exists).
-  const recordPreSnapshot = (projs: ModelProjection[]) => {
+  const recordPreSnapshot = (projs: ModelProjection[], projsV4: ModelProjection[] = []) => {
     if (!eventDate || !projs.length) return
     // Write-once per game — except a partial snapshot (missing a team) may be
     // replaced by a fuller one; the server only accepts a strict player superset.
@@ -587,6 +599,20 @@ export default function NextGamePanel({
       const slotFor = (name: string) => effectiveLineup.find((s) => s.effectiveName === name)
       const teamFor = (name: string) => slotFor(name)?.team ?? modelTeamCodes().opp
       const subFor = (name: string) => slotFor(name)?.substituteFor ?? null
+      const withLine = (r: ModelProjection) => {
+        const scraped = scrapedLineFor(r.player, r.stat)
+        return {
+          ...r,
+          team: teamFor(r.player),
+          substituteFor: subFor(r.player),
+          line: scraped?.line ?? null,
+          book: scraped?.book ?? null,
+          over: scraped?.over ?? null,
+          under: scraped?.under ?? null,
+          books: scraped?.books ?? 0,
+        }
+      }
+      const v4Rows = projsV4.map(withLine)
       const rows = projs.map((r) => {
         const scraped = scrapedLineFor(r.player, r.stat)
         const edge = scraped ? computeOverUnderEdge(r.projection, r.pred_sd ?? null, scraped.line) : null
@@ -618,6 +644,10 @@ export default function NextGamePanel({
         dataThrough,
         vegas: buildLines(),
         teams: { a: t1, b: t2 },
+        // Scheduled kickoff: the simulated tracker only locks predictions and
+        // odds recorded strictly before it.
+        kickoff: eventDateIso ?? null,
+        ...(v4Rows.length ? { v4Rows } : {}),
       }
       apiFetch('/api/prop-ledger', {
         method: 'POST',
@@ -770,6 +800,7 @@ export default function NextGamePanel({
     if (snapshotIncomplete) return
     autoRanRef.current = true
     setModelResults(ledger.pre.rows)
+    if (Array.isArray(ledger.pre.meta?.v4Rows) && ledger.pre.meta.v4Rows.length) setModelResultsV4(ledger.pre.meta.v4Rows)
     try {
       setModelRunDate(new Date(ledger.pre.recordedAt).toISOString().slice(5, 16))
     } catch { setModelRunDate(null) }
@@ -935,6 +966,34 @@ export default function NextGamePanel({
       })
       .catch(() => {})
   }, [sport, gameFinal, ledgerChecked, ledger, eventDate])
+
+  // Simulated tracker: ask the server to lock picks from the stored pre-kickoff
+  // snapshot (idempotent; the server derives picks from its own records), and
+  // to settle once the game is final.
+  const trackerLockRef = useRef(false)
+  const trackerSettleRef = useRef(false)
+  useEffect(() => {
+    if (!isNfl || !eventDate || !(ledger as any)?.pre || trackerLockRef.current) return
+    if (phase !== 'pre' && !gameFinal) return
+    trackerLockRef.current = true
+    const [t1, t2] = ledgerPair()
+    apiFetch('/api/prop-tracker', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'lock', team: t1, opponent: t2, eventDate, ...(eventId ? { eventId } : {}) }),
+      signal: AbortSignal.timeout(60000),
+    }).catch(() => { trackerLockRef.current = false })
+  }, [isNfl, eventDate, ledger, phase, gameFinal, eventId])
+  useEffect(() => {
+    if (!isNfl || !eventDate || !gameFinal || trackerSettleRef.current) return
+    if (!(ledger as any)?.live?.some((p: any) => p?.final)) return
+    trackerSettleRef.current = true
+    const [t1, t2] = ledgerPair()
+    apiFetch('/api/prop-tracker', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'settle', team: t1, opponent: t2, eventDate }),
+      signal: AbortSignal.timeout(60000),
+    }).catch(() => { trackerSettleRef.current = false })
+  }, [isNfl, eventDate, gameFinal, ledger])
 
   // Project a mid-game backup QB through the same pipeline (single-target
   // run; no ESPN prior for backups, so the model leans on position history —
@@ -1181,7 +1240,8 @@ export default function NextGamePanel({
     const idx = POS_ORDER.indexOf(p.startsWith('WR') ? 'WR' : p)
     return idx === -1 ? 99 : idx
   }
-  const sortedModel = [...(modelResults ?? [])].filter((r) => {
+  const activeResults = isNfl && displayVersion === 'v4' && modelResultsV4 ? modelResultsV4 : modelResults
+  const sortedModel = [...(activeResults ?? [])].filter((r) => {
     // Only show model results for the effective lineup (Out starters are
     // replaced by their contender before the run). In final phase the saved
     // snapshot is the frozen truth — the live outlook may have shifted since
@@ -1333,16 +1393,38 @@ export default function NextGamePanel({
   const pickFor = (r: ModelProjection) => {
     const book = effectiveLineFor(r)
     if (!book || r.projection == null || r.pred_sd == null) return null
+    if (r.v4?.dist) {
+      // V4: probabilities from the predictive distribution, side by EV at the
+      // DraftKings price (propmodel/v4/selection.py mirror).
+      const pk = selectPickV4(r.v4.dist, book.line, book.over, book.under, r.v4.flags ?? [])
+      const live = pk.pOver + pk.pUnder
+      return {
+        book,
+        edge: { pick: pk.side, prob: live > 0 ? pk.pOver / live : 0.5, edge: pk.edge, edgeZ: pk.edgeZ, beatsVig: pk.playable, strong: pk.playable && pk.confidence === 'high' },
+        v4: pk,
+      }
+    }
     const edge = computeOverUnderEdge(r.projection, r.pred_sd, book.line)
-    return edge ? { book, edge } : null
+    return edge ? { book, edge, v4: null } : null
   }
 
-  const bestEdges = groupedModel
-    .flatMap((g) => g.rows)
-    .map((r) => ({ r, p: pickFor(r) }))
-    .filter((x): x is { r: ModelProjection; p: NonNullable<ReturnType<typeof pickFor>> } => !!x.p)
-    .sort((a, b) => pickConfidencePct(b.p.edge) - pickConfidencePct(a.p.edge))
-    .slice(0, 3)
+  // Headline strip. V3: top 3 by pick probability (unchanged). V4: only
+  // playable picks, ranked by EV, at most one per player — may be empty.
+  const bestEdges = (() => {
+    const priced = groupedModel
+      .flatMap((g) => g.rows)
+      .map((r) => ({ r, p: pickFor(r) }))
+      .filter((x): x is { r: ModelProjection; p: NonNullable<ReturnType<typeof pickFor>> } => !!x.p)
+    if (displayVersion !== 'v4' || !modelResultsV4) {
+      return priced.sort((a, b) => pickConfidencePct(b.p.edge) - pickConfidencePct(a.p.edge)).slice(0, 3)
+    }
+    const seen = new Set<string>()
+    return priced
+      .filter((x) => x.p.v4?.playable && (x.p.v4.ev ?? 0) >= 0.06 && x.p.v4.pWin >= 0.56)
+      .sort((a, b) => (b.p.v4!.ev ?? 0) - (a.p.v4!.ev ?? 0))
+      .filter((x) => (seen.has(x.r.player) ? false : (seen.add(x.r.player), true)))
+      .slice(0, 5)
+  })()
 
   // Rows whose line actually moved across the banked captures.
   const lineMovements = (() => {
@@ -1557,10 +1639,25 @@ export default function NextGamePanel({
           is known (or a run is in flight / done) — previously it required
           non-empty ESPN projections, so a slow/failed /api/props hid the whole
           section including the manual Run button. */}
+      {isNfl && !noSnapshot ? <PropTracker version={displayVersion} teamColor={teamColor} /> : null}
+
       {isModelSport && !noSnapshot && (ourProjected.length > 0 || oppProjected.length > 0 || effectiveLineup.length > 0 || modelLoading || (modelResults?.length ?? 0) > 0 || modelError != null || fantasyError != null) && (
         <div className="mt-4">
           <div className="flex items-center justify-between mb-2">
-            <p className="fs-eyebrow" style={{ '--tint': teamColor } as React.CSSProperties}>Prop Model</p>
+            <div className="flex items-center gap-2">
+              <p className="fs-eyebrow" style={{ '--tint': teamColor } as React.CSSProperties}>Prop Model</p>
+              {isNfl && modelResultsV4 ? (
+                <div role="group" aria-label="Model version" className="flex gap-1">
+                  {(['v3', 'v4'] as const).map((v) => (
+                    <button key={v} type="button" aria-pressed={displayVersion === v} onClick={() => setDisplayVersion(v)}
+                      title={v === 'v4' ? 'V4 (experimental, pending independent backtest): opportunity x efficiency, distributional probabilities, EV at the DraftKings price' : 'V3: current production model'}
+                      className={'text-[10px] px-1.5 py-0.5 rounded border ' + (displayVersion === v ? 'border-fs-gold text-fs-text bg-fs-gold/10' : 'border-fs-line text-fs-muted hover:text-fs-text')}>
+                      {v.toUpperCase()}{v === 'v4' ? ' beta' : ''}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <div>
             {modelLoading ? (
               <span className="text-xs font-semibold px-4 py-2 rounded-lg shadow-sm" style={{ backgroundColor: `${teamColor}20`, color: teamColor }}>

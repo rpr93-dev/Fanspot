@@ -1,0 +1,91 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const cliCalls: string[][] = []
+let trackerJson = ''
+
+vi.mock('@/lib/propModel', () => ({
+  MODEL_DIR: '/fake/prop-model',
+  PYTHON: '/fake/venv/python',
+  runModelCli: async (args: string[]) => {
+    cliCalls.push(args)
+    return { stdout: JSON.stringify({ ok: true, results: [{ created: 2 }] }) }
+  },
+}))
+vi.mock('fs/promises', () => {
+  const api = {
+    stat: async () => ({ mtimeMs: trackerJson.length }),
+    readFile: async () => trackerJson,
+    access: async () => undefined,
+  }
+  return { default: api, ...api }
+})
+
+const base = {
+  season: 2026, week: 12, weekStart: '2026-11-24', gameKey: '20261129|DET|GB', teams: ['DET', 'GB'],
+  kickoff: '2026-11-29T18:00:00+00:00', stat: 'passing_yards', projection: 250, side: 'over', line: 245.5,
+  predictionAt: '2026-11-28T18:00:00+00:00', oddsAt: '2026-11-28T18:00:00+00:00', lockedAt: 'x', stake: 100,
+  invalidReasons: [], headline: false, origin: 'live', excluded: null, actual: 260, settledAt: 'x',
+}
+
+function setPicks(picks: any[]) {
+  trackerJson = JSON.stringify({ version: 1, picks: Object.fromEntries(picks.map((p) => [p.id, p])), byGame: {}, log: [] })
+}
+
+describe('/api/prop-tracker', () => {
+  beforeEach(async () => {
+    cliCalls.length = 0
+    const mod = await import('../route')
+    mod.__clearTrackerMemo()
+    setPicks([
+      { ...base, id: 'a', modelVersion: 'v3', player: 'A', status: 'won', odds: -110, playable: true },
+      { ...base, id: 'b', modelVersion: 'v3', player: 'B', status: 'lost', odds: -110, playable: true },
+      { ...base, id: 'c', modelVersion: 'v4', player: 'A', status: 'won', odds: 120, playable: true },
+      { ...base, id: 'd', modelVersion: 'v4', player: 'B', status: 'lost', odds: -110, playable: false, invalidReasons: ['below_ev_threshold'] },
+    ])
+  })
+
+  it('validates query params', async () => {
+    const { GET } = await import('../route')
+    for (const q of ['version=v9', 'scope=year', 'pool=x', 'stat=tds', 'side=both', 'stake=-5']) {
+      const res = await GET(new Request(`http://x/api/prop-tracker?${q}`))
+      expect(res.status).toBe(400)
+    }
+  })
+
+  it('keeps versions separate and excludes invalidated picks by default', async () => {
+    const { GET } = await import('../route')
+    const v3 = await (await GET(new Request('http://x/api/prop-tracker?version=v3&scope=all'))).json()
+    expect(v3.simulation).toBe(true)
+    expect(v3.summary.wins).toBe(1)
+    expect(v3.summary.losses).toBe(1)
+    expect(v3.summary.net).toBeCloseTo(-9.09, 2)
+    const v4 = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all'))).json()
+    expect(v4.summary.settled).toBe(1)
+    expect(v4.summary.net).toBe(120)
+    const v4all = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&pool=all'))).json()
+    expect(v4all.summary.settled).toBe(2)
+  })
+
+  it('stake rescales the response only', async () => {
+    const { GET } = await import('../route')
+    const j = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&stake=10'))).json()
+    expect(j.summary.net).toBe(12)
+    expect(JSON.parse(trackerJson).picks.c.stake).toBe(100)
+  })
+
+  it('POST lock forwards only the game key (never client pick data)', async () => {
+    const { POST } = await import('../route')
+    const res = await POST(new Request('http://x/api/prop-tracker', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'lock', team: 'GB', opponent: 'DET', eventDate: '20261129', week: 12, picks: [{ side: 'over' }] }),
+    }))
+    expect(res.status).toBe(200)
+    expect(cliCalls[0]).toEqual(['prop-model-tracker.py', 'lock', '--game', '20261129|DET|GB', '--week', '12'])
+  })
+
+  it('POST rejects bad actions and keys', async () => {
+    const { POST } = await import('../route')
+    expect((await POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ action: 'bet', team: 'A', opponent: 'B', eventDate: '20261129' }) }))).status).toBe(400)
+    expect((await POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ action: 'lock', team: 'A1', opponent: 'B', eventDate: '2026' }) }))).status).toBe(400)
+  })
+})
