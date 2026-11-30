@@ -96,7 +96,15 @@ if [ -z "$TARGET" ]; then log "no prod commit found"; exit 0; fi
 if ! git -C "$ROOT" cat-file -e "${TARGET}^{commit}" 2>/dev/null; then log "target $TARGET not present"; exit 1; fi
 
 CURRENT="$(git -C "$ROOT" rev-parse HEAD)"
-if [ "$TARGET" = "$CURRENT" ]; then log "already deployed at $TARGET"; exit 0; fi
+DEPLOYED_FILE="$STATE_DIR/deployed"
+DEPLOYED="$(cat "$DEPLOYED_FILE" 2>/dev/null || true)"
+if [ "$TARGET" = "$CURRENT" ] && [ "$TARGET" = "$DEPLOYED" ]; then
+  log "already deployed at $TARGET"
+  exit 0
+fi
+if [ "$TARGET" = "$CURRENT" ]; then
+  log "code already at $TARGET but the running build is ${DEPLOYED:-unknown}; rebuilding"
+fi
 
 if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   log "tracked working tree is dirty; refusing to deploy"
@@ -143,7 +151,7 @@ if build >>"$LOG" 2>&1; then
   restore_venv
   log "build ok; restarting pm2"
   if PM2_HOME="$PM2_HOME" "$PM2" restart fanspot --update-env >>"$LOG" 2>&1; then
-    printf '%s\n' "$TARGET" >"$STATE_DIR/deployed"
+    printf '%s\n' "$TARGET" >"$DEPLOYED_FILE"
     log "deployed $TARGET (prev $PREV)"
     exit 0
   fi
@@ -159,6 +167,7 @@ else
 fi
 if build >>"$LOG" 2>&1; then
   log "rollback build ok"
+  printf '%s\n' "$PREV" >"$DEPLOYED_FILE"
 else
   log "rollback build FAILED; site may be down"
 fi
