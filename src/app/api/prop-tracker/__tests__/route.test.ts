@@ -81,6 +81,18 @@ describe('/api/prop-tracker', () => {
     expect(b.summary.wins).toBe(2)
   })
 
+  it('accepts v6 as its own version without mixing others', async () => {
+    const { GET, __clearTrackerMemo } = await import('../route')
+    setPicks([
+      { ...base, id: 'v6a', modelVersion: 'v6', player: 'A', status: 'won', odds: -110, playable: true },
+      { ...base, id: 'v5a', modelVersion: 'v5', player: 'B', status: 'lost', odds: -110, playable: true },
+    ])
+    __clearTrackerMemo()
+    const j = await (await GET(new Request('http://x/api/prop-tracker?version=v6&scope=all'))).json()
+    expect(j.summary.wins).toBe(1)
+    expect(j.summary.losses).toBe(0)
+  })
+
   it('stake rescales the response only', async () => {
     const { GET } = await import('../route')
     const j = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&stake=10'))).json()

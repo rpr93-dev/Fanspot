@@ -1,0 +1,58 @@
+{
+ "config_hash": "b865baa6da33",
+ "feature_hash": "a5b057ce9895",
+ "code_commit": "6fed940+dirty",
+ "code_tree_hash": "8fd6f6426a098f95",
+ "train_end": "2023 season",
+ "calibration_end": "2024 season (conformal block)",
+ "frozen_at": "2026-12-01T20:11:48+00:00",
+ "per_stat": {
+  "passing_yards": {
+   "point_model": "elasticnet",
+   "conformal_d": 10.450936006145866,
+   "n_train": 3818,
+   "n_cal": 533
+  },
+  "rushing_yards": {
+   "point_model": "lightgbm",
+   "conformal_d": 4.958637647739607,
+   "n_train": 4971,
+   "n_cal": 654
+  },
+  "receiving_yards": {
+   "point_model": "elasticnet",
+   "conformal_d": 0.47210320883315154,
+   "n_train": 17855,
+   "n_cal": 2325
+  },
+  "receptions": {
+   "point_model": "elasticnet",
+   "conformal_d": 0.1368361019074995,
+   "n_train": 17855,
+   "n_cal": 2325
+  },
+  "passing_attempts": {
+   "point_model": "lightgbm",
+   "conformal_d": 1.5255980276401573,
+   "n_train": 3818,
+   "n_cal": 533
+  },
+  "targets": {
+   "point_model": "elasticnet",
+   "conformal_d": 0.13605952570103597,
+   "n_train": 17855,
+   "n_cal": 2325
+  },
+  "carries": {
+   "point_model": "elasticnet",
+   "conformal_d": 1.3012468482956745,
+   "n_train": 4971,
+   "n_cal": 654
+  }
+ },
+ "confirmation_sets": [
+  "2025 (once)",
+  "2026 weeks 1-5 (secondary)"
+ ],
+ "development_only": "2026 weeks 6-13"
+}

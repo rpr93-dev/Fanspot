@@ -1,0 +1,127 @@
+{
+ "preset": "A1_no_participation",
+ "config_hash": "22c426c4c363",
+ "full_config_hash": "b865baa6da33",
+ "stats": {
+  "passing_yards": {
+   "n": 1051,
+   "mae_full": 63.51831568830092,
+   "mae_ablated": 63.824359583615546,
+   "dmae_ablated_minus_full": {
+    "mean_diff": 0.3060438953146256,
+    "ci": [
+     -0.5752285190033875,
+     1.146113832046679
+    ],
+    "n": 1051,
+    "clusters": 537
+   },
+   "dcrps_ablated_minus_full": {
+    "mean_diff": 0.6426947104729259,
+    "ci": [
+     0.15777916857368623,
+     1.1306684896246115
+    ],
+    "n": 1051,
+    "clusters": 537
+   },
+   "cov80_ablated": 0.7840152235965747
+  },
+  "rushing_yards": {
+   "n": 1369,
+   "mae_full": 26.225260656242398,
+   "mae_ablated": 26.789764989574266,
+   "dmae_ablated_minus_full": {
+    "mean_diff": 0.5645043333318692,
+    "ci": [
+     0.22659809110639076,
+     0.9115957949353981
+    ],
+    "n": 1369,
+    "clusters": 542
+   },
+   "dcrps_ablated_minus_full": {
+    "mean_diff": 0.31022598084065084,
+    "ci": [
+     0.19766116409340231,
+     0.4219912733551177
+    ],
+    "n": 1369,
+    "clusters": 542
+   },
+   "cov80_ablated": 0.8195763330898466
+  },
+  "receiving_yards": {
+   "n": 4651,
+   "mae_full": 23.806032413786138,
+   "mae_ablated": 23.870723934685063,
+   "dmae_ablated_minus_full": {
+    "mean_diff": 0.06469152089892785,
+    "ci": [
+     -0.01941532995113939,
+     0.15434618775807138
+    ],
+    "n": 4651,
+    "clusters": 544
+   },
+   "dcrps_ablated_minus_full": {
+    "mean_diff": 0.02771243442130315,
+    "ci": [
+     -0.022573121649463575,
+     0.08385934302472858
+    ],
+    "n": 4651,
+    "clusters": 544
+   },
+   "cov80_ablated": 0.806923242313481
+  },
+  "receptions": {
+   "n": 4651,
+   "mae_full": 1.7016598535387863,
+   "mae_ablated": 1.7141120052801422,
+   "dmae_ablated_minus_full": {
+    "mean_diff": 0.0124521517413559,
+    "ci": [
+     0.005706132183358119,
+     0.019168458376028142
+    ],
+    "n": 4651,
+    "clusters": 544
+   },
+   "dcrps_ablated_minus_full": {
+    "mean_diff": 0.004965688836931636,
+    "ci": [
+     0.0014243968082423843,
+     0.008472500334207086
+    ],
+    "n": 4651,
+    "clusters": 544
+   },
+   "cov80_ablated": 0.8191786712534939
+  },
+  "passing_attempts": {
+   "n": 1051,
+   "mae_full": 7.4719721519457,
+   "mae_ablated": 7.720538153099602,
+   "dmae_ablated_minus_full": {
+    "mean_diff": 0.24856600115390187,
+    "ci": [
+     0.10460458384860989,
+     0.395543008864956
+    ],
+    "n": 1051,
+    "clusters": 537
+   },
+   "dcrps_ablated_minus_full": {
+    "mean_diff": 0.09950803840052817,
+    "ci": [
+     0.023441217793477423,
+     0.17263638710686013
+    ],
+    "n": 1051,
+    "clusters": 537
+   },
+   "cov80_ablated": 0.7830637488106565
+  }
+ }
+}

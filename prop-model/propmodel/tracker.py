@@ -99,6 +99,9 @@ LOCKED_FIELDS = (
 # snapshots without it are annotated, never deleted or rewritten, and are
 # excluded from the VERIFIED view.
 CUTOFF_POLICY = "schedule-v2"
+# Leakage-safe policies whose snapshots count as verified: V5's dated cutoff
+# and V6's point-in-time builder (propmodel/v6, handoff §12).
+VERIFIED_POLICIES = frozenset({CUTOFF_POLICY, "v6-pit"})
 INTEGRITY_VERIFIED = "verified"
 INTEGRITY_PRE_FIX = "unverified_pre_cutoff_fix"
 
@@ -357,6 +360,33 @@ def _v5_pick(row: dict, price: dict, cfg, calibration=None) -> Optional[dict]:
             "pWin": m["p_win_cal"] or 0.0, "ev": m["ev_cal"], "calibrated": m["calibrated"]}
 
 
+def _v6_pick(row: dict, price: dict) -> Optional[dict]:
+    """V6 rows carry conformal quantiles; probabilities are recomputed at the
+    LOCKED line/price with V6's push-aware CDF and EV selection."""
+    from .v6.config import V6Config
+    from .v6.models import line_probabilities
+    from .v6.selection import select
+    qd = row.get("quantiles") or {}
+    if not qd:
+        return None
+    cfg = V6Config()
+    taus = sorted(float(k) for k in qd)
+    qv = [float(qd[f"{t:.2f}"]) if f"{t:.2f}" in qd else float(qd[str(t)]) for t in taus]
+    pl = line_probabilities(qv, taus, price["line"])
+    point = row.get("point") or {}
+    sel = select(pl["over"], pl["push"], price["line"], price["over"], price["under"],
+                 float(point.get("mean", row.get("projection"))), float(point.get("median", row.get("projection"))),
+                 tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method, stat=row.get("stat"))
+    if sel["side"] is None:
+        return None
+    p_side = pl["over"] if sel["side"] == "over" else 1 - pl["over"]
+    return {"side": sel["side"], "playable": sel["playable"], "reasons": sel["reasons"],
+            "confidence": {"pWinRaw": round(p_side, 4), "ev": None if sel["ev"] is None else round(sel["ev"], 4),
+                           "edgeMean": sel["edge_mean"], "edgeMedian": sel["edge_median"],
+                           "pMarketOver": sel["p_market_over"], "pPush": round(pl["push"], 6)},
+            "rank": sel["ev"] if sel["ev"] is not None else -9, "pWin": p_side, "ev": sel["ev"]}
+
+
 def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = None,
               week: Optional[int] = None, event_id: Optional[str] = None,
               origin: str = "live", stake: float = DEFAULT_STAKE) -> dict:
@@ -388,8 +418,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
         v5_cfg = load_v5(None)
     calibration = meta.get("v5Calibration")  # embedded map used when the snapshot was published
     sets = [("v3", pre.get("rows") or []), ("v4", meta.get("v4Rows") or []),
-            ("v5", meta.get("v5Rows") or [])]
-    integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") == CUTOFF_POLICY else INTEGRITY_PRE_FIX
+            ("v5", meta.get("v5Rows") or []), ("v6", meta.get("v6Rows") or [])]
+    integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
     for version, rows in sets:
@@ -411,7 +441,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
             if price is not None:
                 decided = (_v3_pick(row, price) if version == "v3"
                            else _v4_pick(row, price, v4_cfg) if version == "v4"
-                           else _v5_pick(row, price, v5_cfg, calibration))
+                           else _v5_pick(row, price, v5_cfg, calibration) if version == "v5"
+                           else _v6_pick(row, price))
                 if decided is None:
                     continue
             record = {
@@ -465,7 +496,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                       "game": game_key, "stat": x["record"]["stat"], "side": x["record"]["side"],
                       "ev": x["decided"].get("ev"), "p_win": x["decided"].get("pWin", 0),
                       "playable": x["record"]["playable"]} for x in priced]
-            if version == "v5":
+            if version == "v6":
+                heads = set()  # no validated probability ranking yet (handoff §7 Phase 7 policy)
+            elif version == "v5":
                 from .v5.selection import headlines_v5
                 ids, _status = headlines_v5(cands, v5_cfg, calibrated=bool(calibration and calibration.get("method") != "identity"))
                 heads = set(ids)

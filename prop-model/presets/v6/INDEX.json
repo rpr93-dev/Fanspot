@@ -1,0 +1,12 @@
+{
+ "A1_no_participation": "Participation block (snap/route/depth/injury) removed: how much do the new features buy?",
+ "A2_no_snap_share": "Snap share only removed.",
+ "A3_no_route_proxy": "Route-participation proxy removed (it equals snap share here; tests redundancy).",
+ "A4_no_vacancy": "Injury-driven target redistribution removed.",
+ "A5_no_team_block": "Team-opportunity anchor removed.",
+ "A6_no_opponent": "V4-style opponent factor removed.",
+ "A7_no_injury": "Pure availability features removed.",
+ "A8_elasticnet_only": "Point model geometry: ElasticNet for every stat.",
+ "A8_lightgbm_only": "Point model geometry: LightGBM for every stat.",
+ "I1_injury_friday_1600": "Injury availability policy: Friday 16:00 ET report time instead of kickoff-2h (report both)."
+}

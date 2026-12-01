@@ -124,8 +124,8 @@ function PnlChart({ series, stake }: { series: TrackerSummary['series']; stake: 
   )
 }
 
-export function PropTracker({ version: displayedVersion, teamColor }: { version: 'v3' | 'v4' | 'v5'; teamColor: string }) {
-  const [version, setVersion] = useState<'v3' | 'v4' | 'v5'>(displayedVersion)
+export function PropTracker({ version: displayedVersion, teamColor }: { version: 'v3' | 'v4' | 'v5' | 'v6'; teamColor: string }) {
+  const [version, setVersion] = useState<'v3' | 'v4' | 'v5' | 'v6'>(displayedVersion)
   const [verified, setVerified] = useState<'1' | '0'>('1')
   useEffect(() => { setVersion(displayedVersion) }, [displayedVersion])
   const [scope, setScope] = useState<Scope>('season')
@@ -191,7 +191,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
           <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-fs-gold/15 text-fs-gold" title="Hypothetical results only. No real bets are placed.">Simulation · not real bets</span>
         </div>
         <div className="flex items-center gap-3">
-          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v3', label: 'V3' }, { v: 'v4', label: 'V4' }, { v: 'v5', label: 'V5' }]} />
+          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v3', label: 'V3' }, { v: 'v4', label: 'V4' }, { v: 'v5', label: 'V5' }, { v: 'v6', label: 'V6' }]} />
           <label className="flex items-center gap-1 text-[11px] text-fs-muted">
             Stake $
             <input

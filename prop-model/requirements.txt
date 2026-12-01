@@ -14,3 +14,10 @@ curl_cffi>=0.17
 
 # dev / test
 pytest>=8.0
+
+# V6 (propmodel/v6, train_v6.py). Optional for V3-V5: imported lazily only on --model-version v6.
+nflreadpy>=0.1.5
+polars>=1.0
+pyarrow>=15
+scikit-learn>=1.5
+lightgbm>=4.0

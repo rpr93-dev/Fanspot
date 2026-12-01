@@ -87,10 +87,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verbose", action="store_true", help="debug logging")
     p.add_argument("--as-of-ts", help="prediction timestamp (ISO, UTC if no offset). Stricter than --as-of: a game's stats are usable only from kickoff + 4h (needs the schedule's kickoff times; unknown kickoffs fall back to the previous calendar day). Overrides --as-of.")
     p.add_argument("--no-schedule-fetch", action="store_true", help="never download the nflverse schedule (use the cached copy, else conservative week-end dates)")
-    p.add_argument("--model-version", choices=["v3", "v4", "v5", "both", "all"], default="v3",
+    p.add_argument("--model-version", choices=["v3", "v4", "v5", "v6", "both", "all"], default="v3",
                    help="NFL model version: v3 (default, unchanged), v4 (opportunity x efficiency, "
                         "distributional), or both (each target emitted once per version)")
     p.add_argument("--v4-config", help="V4 config override JSON (see propmodel/v4/config.py; unknown keys are rejected)")
+    p.add_argument("--v6-config", help="V6 config override JSON (propmodel/v6/config.py)")
     p.add_argument("--v5-config", help="V5 config override JSON (see propmodel/v5/config.py and presets/v5/)")
     p.add_argument("--calibration", help="fitted calibration map (fanspot-calibration/1 JSON from calibrate.py); V5 reports raw AND calibrated probabilities")
     return p
@@ -140,6 +141,8 @@ def _targets_from_args(args) -> list[dict]:
                 # Optional book market stat when it differs from the model stat
                 # (e.g. QB "tds" priced on a passing_tds market).
                 "market_stat": None if t.get("market_stat") in (None, "") else str(t.get("market_stat")),
+                # V6 only: scheduled kickoff (ISO UTC).
+                "kickoff_utc": t.get("kickoff_utc") or None,
             })
         return out
     if args.player and args.stat and args.team:
@@ -777,6 +780,67 @@ def _project_one_v4(
     v4["opponent"] = opponent
     return res.projection, v4
 
+
+def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
+    """V6 batch path (propmodel/v6). ``--as-of-ts`` is REQUIRED: V6 never
+    falls back to a calendar-date cutoff."""
+    if cutoff_ts is None:
+        logger.error("--model-version v6 requires --as-of-ts (the prediction timestamp, UTC)")
+        return 2
+    from .tracker import norm_name
+    from .v6 import sources as S6
+    from .v6.api import V6Target, project_batch
+    from .v6.config import V6Config, load_config as load_v6
+
+    try:
+        cfg = load_v6(json.loads(Path(args.v6_config).read_text(encoding="utf-8")) if getattr(args, "v6_config", None) else None)
+    except (ValueError, OSError) as e:
+        logger.error("Bad --v6-config: %s", e)
+        return 2
+    y = cutoff_ts.year if cutoff_ts.month >= 3 else cutoff_ts.year - 1
+    frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir)
+    st = frames["stats"]
+    name_col = "player_display_name" if "player_display_name" in st.columns else "player_name"
+    st = st.assign(_n=st[name_col].map(norm_name))
+    out_targets, refused = [], []
+    for t in targets:
+        pid = t.get("player_id")
+        if not pid:
+            hit = st[(st["_n"] == norm_name(t["player"])) & (st["team"].astype(str).str.upper() == str(t["team"]).upper())]
+            ids = hit["player_id"].dropna().unique()
+            if len(ids) != 1:
+                refused.append({"player": t["player"], "stat": t["stat"], "model_version": "v6",
+                                "refused_reason": "PLAYER_UNRESOLVED" if len(ids) == 0 else "PLAYER_AMBIGUOUS"})
+                continue
+            pid = str(ids[0])
+        if not t.get("kickoff_utc"):
+            refused.append({"player": t["player"], "stat": t["stat"], "model_version": "v6",
+                            "refused_reason": "KICKOFF_REQUIRED: v6 targets need kickoff_utc"})
+            continue
+        out_targets.append((t, V6Target(player_id=pid, stat=t["stat"], team=str(t["team"]).upper(),
+                                        opponent=str(t.get("opponent") or "").upper(),
+                                        kickoff_utc=pd.Timestamp(t["kickoff_utc"]), as_of_utc=cutoff_ts,
+                                        line=t.get("line"), over_odds=t.get("over_odds"),
+                                        under_odds=t.get("under_odds"))))
+    calibration = None
+    if args.calibration:
+        from .v5.calibration import load as load_calibration
+        calibration = load_calibration(args.calibration)
+        if calibration.get("trained_through") and str(calibration["trained_through"]) > cutoff_ts.isoformat():
+            logger.error("calibration trained past the cutoff — refusing")
+            return 2
+    res = project_batch([v for _, v in out_targets], cfg, frames, calibration=calibration)
+    for (t, _), r in zip(out_targets, res):
+        r["player"] = t["player"]
+    results = res + refused
+    text = json.dumps(results, indent=2, default=str)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        logger.info("Wrote %d V6 rows to %s", len(results), args.output)
+    else:
+        print(text)
+    return 0
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     setup_logging(logging.DEBUG if args.verbose else logging.INFO)
@@ -815,6 +879,9 @@ def main(argv: list[str] | None = None) -> int:
             logger.error("--as-of-ts must be an ISO timestamp, got %r", args.as_of_ts)
             return 2
         history_cutoff = cutoff_ts.tz_convert(None).date()
+
+    if args.model_version == "v6":
+        return _run_v6(args, targets, cutoff_ts)
 
     # Real game dates (nflverse schedule) BEFORE the weekly frame is
     # normalized, so no row carries a synthesized date (see propmodel/schedule).

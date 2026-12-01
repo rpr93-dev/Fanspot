@@ -23,7 +23,7 @@ import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPic
 
 const TRACKER_PATH = path.join(MODEL_DIR, 'tracker', 'tracker.json')
 const MAX_LIMIT = 200
-const VERSIONS = new Set(['v3', 'v4', 'v5'])
+const VERSIONS = new Set(['v3', 'v4', 'v5', 'v6'])
 const STATS = new Set(['all', 'passing_yards', 'rushing_yards', 'receiving_yards', 'receptions'])
 
 let memo: { mtimeMs: number; picks: TrackerPick[] } | null = null
@@ -56,7 +56,7 @@ function keyOf(team: unknown, opponent: unknown, eventDate: unknown): string | n
 export async function GET(request: Request) {
   const sp = new URL(request.url).searchParams
   const version = sp.get('version') ?? 'v3'
-  if (!VERSIONS.has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be v3, v4 or v5' }, { status: 400 })
+  if (!VERSIONS.has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be v3, v4, v5 or v6' }, { status: 400 })
   const scope = (sp.get('scope') ?? 'season') as TrackerFilter['scope']
   if (!['week', 'season', 'all'].includes(scope)) return NextResponse.json({ error: 'BAD_SCOPE', message: 'scope must be week, season or all' }, { status: 400 })
   const pool = (sp.get('pool') ?? 'playable') as TrackerFilter['pool']
