@@ -5,6 +5,7 @@
     prop-model-tracker.py settle   [--game KEY ...] [--game-status-json FILE]
     prop-model-tracker.py backfill            # lock every ledger game from pre-kickoff records only
     prop-model-tracker.py summary  [--version v3|v4]
+    prop-model-tracker.py audit               # annotate pre-fix picks (integrity), idempotent
     prop-model-tracker.py resolve  --id PICK --status void|won|lost|push --note TEXT   (manual verification)
 
 Game keys are ledger keys ``YYYYMMDD|TEAM|OPP`` (sorted team pair). All
@@ -27,7 +28,7 @@ from propmodel import tracker as T  # noqa: E402
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["lock", "settle", "backfill", "summary", "resolve"])
+    ap.add_argument("command", choices=["lock", "settle", "backfill", "summary", "resolve", "audit"])
     ap.add_argument("--game", action="append", help="ledger game key (repeatable); default = all")
     ap.add_argument("--week", type=int)
     ap.add_argument("--event-id")
@@ -53,6 +54,13 @@ def main(argv=None) -> int:
             if args.game_status and args.game and len(args.game) == 1:
                 status = {args.game[0]: args.game_status}
             out = T.run_settle(ledger, tracker, args.game, cache_dir=Path(args.cache_dir), game_status=status)
+        elif args.command == "audit":
+            tpath = Path(tracker) if tracker else T.tracker_path()
+            with T.LOCK, T._FileLock(tpath):
+                data = T.read_tracker(tpath)
+                out = {"ok": True, **T.audit_integrity(data)}
+                if out["annotated"]:
+                    T.write_tracker(data, tpath)
         elif args.command == "resolve":
             if not (args.id and args.status and args.note):
                 print("resolve needs --id, --status and --note", file=sys.stderr)

@@ -53,6 +53,9 @@ export interface TrackerPick {
   settledAt: string | null
   settlement?: { source?: string | null; note?: string | null } | null
   corrections?: unknown[]
+  /** 'verified' | 'unverified_pre_cutoff_fix' — annotation, never a deletion (tracker.py CUTOFF_POLICY). */
+  integrity?: string
+  annotations?: { at: string; field: string; to: string; reason: string }[]
 }
 
 export interface TrackerFilter {
@@ -64,6 +67,8 @@ export interface TrackerFilter {
   pool: 'playable' | 'headline' | 'all'
   stat?: string | 'all'
   side?: 'over' | 'under' | 'all'
+  /** Exclude picks whose pre-game snapshot predates the leakage fix (default true). */
+  verifiedOnly?: boolean
 }
 
 export function winProfit(odds: number | null | undefined, stake: number): number | null {
@@ -90,6 +95,7 @@ export function filterPicks(picks: TrackerPick[], f: TrackerFilter): TrackerPick
   return picks.filter((p) => {
     if (p.modelVersion !== f.version) return false
     if (p.excluded) return false
+    if (f.verifiedOnly !== false && p.integrity !== 'verified') return false
     if (f.pool === 'playable' && !p.playable) return false
     if (f.pool === 'headline' && !(p.headline && p.playable)) return false
     if (f.stat && f.stat !== 'all' && p.stat !== f.stat) return false

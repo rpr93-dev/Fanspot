@@ -92,6 +92,16 @@ LOCKED_FIELDS = (
     "confidence", "playable", "invalidReasons", "headline", "config", "origin", "excluded",
 )
 
+# Data-integrity policy (2026-12 audit). Pre-game snapshots produced by a
+# CLI that dated stats_player rows with the legacy Sep-8 synthesis could
+# include the target week's own box score (Muse: the published Week-6 64.3%
+# was 49.9% once corrected). Snapshots now carry meta.cutoffPolicy; picks from
+# snapshots without it are annotated, never deleted or rewritten, and are
+# excluded from the VERIFIED view.
+CUTOFF_POLICY = "schedule-v2"
+INTEGRITY_VERIFIED = "verified"
+INTEGRITY_PRE_FIX = "unverified_pre_cutoff_fix"
+
 V3_HEADLINE_COUNT = 3  # the panel's "Best edges" strip shows the top 3
 _DK_RE = re.compile(r"draftkings|(^|\s)dk(\s|$)", re.I)
 _SUFFIX = {"jr", "sr", "ii", "iii", "iv", "v"}
@@ -323,10 +333,28 @@ def _v4_pick(row: dict, price: dict, cfg) -> Optional[dict]:
         return None
     pk = select_pick(dist, price["line"], price["over"], price["under"], cfg, row_flags=v4.get("flags") or [])
     return {"side": pk.side, "playable": pk.playable, "reasons": pk.reasons,
-            "confidence": {"pWin": round(pk.p_win, 4), "ev": None if pk.ev is None else round(pk.ev, 4),
+            "confidence": {"pWin": round(pk.p_win, 4), "pWinRaw": round(pk.p_win, 4),
+                           "ev": None if pk.ev is None else round(pk.ev, 4),
                            "bucket": pk.confidence, "edgeZ": round(pk.edge_z, 3),
                            "probEdge": None if pk.prob_edge is None else round(pk.prob_edge, 4)},
             "rank": pk.ev if pk.ev is not None else -9, "pWin": pk.p_win, "ev": pk.ev}
+
+
+def _v5_pick(row: dict, price: dict, cfg, calibration=None) -> Optional[dict]:
+    from .v5.selection import select_pick_v5
+    blk = row.get("v4") or row.get("v5") or {}
+    dist = blk.get("dist")
+    if not dist:
+        return None
+    m = select_pick_v5(dist, price["line"], price["over"], price["under"], cfg,
+                       row_flags=blk.get("flags") or [], calibration=calibration, stat=row.get("stat"))
+    return {"side": m["side"], "playable": m["playable"], "reasons": m["reasons"],
+            "confidence": {"pWinRaw": m["p_win_raw"], "pWinCal": m["p_win_cal"], "evRaw": m["ev_raw"],
+                           "evCal": m["ev_cal"], "calibrationVersion": m["calibration_version"],
+                           "bucket": m["confidence"], "edgeZ": m["edge_z"], "probEdge": m["prob_edge"],
+                           "integrityReasons": m["integrity_reasons"], "statReasons": m["stat_reasons"]},
+            "rank": m["ev_cal"] if m["ev_cal"] is not None else -9,
+            "pWin": m["p_win_cal"] or 0.0, "ev": m["ev_cal"], "calibrated": m["calibrated"]}
 
 
 def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = None,
@@ -353,7 +381,15 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
         v4_cfg = load_config(meta.get("v4Config"))
     except ValueError:
         v4_cfg = load_config(None)
-    sets = [("v3", pre.get("rows") or []), ("v4", meta.get("v4Rows") or [])]
+    from .v5.config import load_config as load_v5
+    try:
+        v5_cfg = load_v5(meta.get("v5Config"))
+    except ValueError:
+        v5_cfg = load_v5(None)
+    calibration = meta.get("v5Calibration")  # embedded map used when the snapshot was published
+    sets = [("v3", pre.get("rows") or []), ("v4", meta.get("v4Rows") or []),
+            ("v5", meta.get("v5Rows") or [])]
+    integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") == CUTOFF_POLICY else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
     for version, rows in sets:
@@ -373,7 +409,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 continue  # a later capture before kickoff may still price it
             decided = None
             if price is not None:
-                decided = _v3_pick(row, price) if version == "v3" else _v4_pick(row, price, v4_cfg)
+                decided = (_v3_pick(row, price) if version == "v3"
+                           else _v4_pick(row, price, v4_cfg) if version == "v4"
+                           else _v5_pick(row, price, v5_cfg, calibration))
                 if decided is None:
                     continue
             record = {
@@ -399,8 +437,18 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 "invalidReasons": decided["reasons"] if decided else ["missing_recorded_odds"],
                 "headline": False,
                 "config": ({"v4ConfigHash": v4_cfg.config_hash()} if version == "v4"
+                           else {"v5ConfigHash": v5_cfg.config_hash(),
+                                 "calibrationVersion": (calibration or {}).get("version"),
+                                 "calibrationTrainedThrough": (calibration or {}).get("trained_through")}
+                           if version == "v5"
                            else {"weights": meta.get("weights") or "server tuned weights"}),
                 "origin": origin,
+                # Annotation (auditable, not a locked field): see CUTOFF_POLICY.
+                "integrity": integrity,
+                "annotations": [] if integrity == INTEGRITY_VERIFIED else [{
+                    "at": now.isoformat(timespec="seconds"), "field": "integrity", "to": integrity,
+                    "reason": "pre-game snapshot predates the leakage-safe cutoff policy "
+                              f"({CUTOFF_POLICY}); its projection may include target-week stats"}],
                 "excluded": None if price else "missing_recorded_odds",
                 "status": STATUS_PENDING, "actual": None, "settledAt": None,
                 "settlement": None, "corrections": [],
@@ -417,7 +465,12 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                       "game": game_key, "stat": x["record"]["stat"], "side": x["record"]["side"],
                       "ev": x["decided"].get("ev"), "p_win": x["decided"].get("pWin", 0),
                       "playable": x["record"]["playable"]} for x in priced]
-            heads = set(select_headlines(cands, v4_cfg))
+            if version == "v5":
+                from .v5.selection import headlines_v5
+                ids, _status = headlines_v5(cands, v5_cfg, calibrated=bool(calibration and calibration.get("method") != "identity"))
+                heads = set(ids)
+            else:
+                heads = set(select_headlines(cands, v4_cfg))
             for x in priced:
                 x["record"]["headline"] = x["record"]["id"] in heads
         for x in version_new:
@@ -466,7 +519,8 @@ def outcome(side: str, line: float, actual: float) -> str:
 
 
 def settle_pick(pick: dict, game: Optional[dict], now: datetime,
-                official: Optional[float] = None, game_status: Optional[str] = None) -> bool:
+                official: Optional[float] = None, game_status: Optional[str] = None,
+                participated: Optional[bool] = None) -> bool:
     """Settle one pick in place. Returns True when anything changed."""
     before = json.dumps({k: pick.get(k) for k in ("status", "actual", "settlement")}, sort_keys=True, default=str)
     kickoff = parse_iso(pick.get("kickoff"))
@@ -486,6 +540,10 @@ def settle_pick(pick: dict, game: Optional[dict], now: datetime,
                 espn_val = _num(stats.get(pick["stat"]))
         val = official if official is not None else espn_val
         source = "nflverse" if official is not None else ("espn_box_score" if espn_val is not None else None)
+        if val is None and participated is True and (rows is not None or official is not None):
+            # Played (offensive snaps recorded) but no stat line: a legitimate
+            # zero. DraftKings settles props for players who take the field.
+            val, source = 0.0, "snap_counts_zero_stat"
         if pick.get("line") is None or pick.get("side") is None:
             # Unpriced prediction: kept for coverage, never in P/L totals.
             new_status, note = (STATUS_PENDING, "unpriced")
@@ -528,10 +586,12 @@ def settle_game(data: dict, game_key: str, game: Optional[dict], now: Optional[d
         if (pick.get("settlement") or {}).get("source") == "manual":
             continue  # a manual verification is final; automation never overrides it
         off = None
+        part = None
         if official:
             off = official.get((norm_name(pick["player"]), pick["stat"]))
+            part = (official.get("__participants__") or {}).get(norm_name(pick["player"]))
         locked = {k: pick.get(k) for k in LOCKED_FIELDS}
-        if settle_pick(pick, game, now, official=off, game_status=game_status):
+        if settle_pick(pick, game, now, official=off, game_status=game_status, participated=part):
             changed += 1
         assert {k: pick.get(k) for k in LOCKED_FIELDS} == locked, "settlement mutated a locked field"
     if changed:
@@ -575,9 +635,62 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
                 if v is not None:
                     out[(nm, stat)] = v
         # Ambiguous names in one game are dropped, never guessed.
-        return {k2: v for k2, v in out.items() if names.get(k2[0]) == 1}
+        result = {k2: v for k2, v in out.items() if names.get(k2[0]) == 1}
+        result["__participants__"] = snap_participants(cache_dir, k, tset)
+        return result
     except Exception:  # noqa: BLE001 — official source is optional
         return {}
+
+
+def snap_participants(cache_dir: Path, kickoff: datetime, teams: set) -> dict:
+    """norm_name -> True (offensive snaps > 0) / False (listed, 0 offensive
+    snaps) from the cached nflverse/PFR snap counts for that game. Missing file
+    or player => absent (unknown), never assumed."""
+    try:
+        import pandas as pd
+        season = nfl_season(kickoff)
+        path = Path(cache_dir) / "meta" / f"snap_counts_{season}.pkl"
+        if not path.exists():
+            return {}
+        sc = pd.read_pickle(path)
+        from .schedule import load_schedule
+        sched = load_schedule(cache_dir, fetch=False)
+        if sched is None:
+            return {}
+        day = pd.Timestamp((kickoff - timedelta(hours=5)).date())
+        g = sched[(sched["gameday"].dt.normalize() == day)
+                  & (sched["home_team"].isin(teams) | sched["away_team"].isin(teams))]
+        sc = sc[sc["game_id"].isin(set(g["game_id"]))]
+        sc = sc[sc["team"].astype(str).str.upper().isin(teams)]
+        out: dict = {}
+        counts: dict = {}
+        for _, r in sc.iterrows():
+            nm = norm_name(r.get("player"))
+            counts[nm] = counts.get(nm, 0) + 1
+            out[nm] = bool((_num(r.get("offense_snaps")) or 0) > 0)
+        return {k: v for k, v in out.items() if counts[k] == 1}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def audit_integrity(data: dict, now: Optional[datetime] = None) -> dict:
+    """Annotate picks locked before the integrity field existed (idempotent).
+    Only the annotation fields change; locked fields and outcomes never do."""
+    now = now or datetime.now(timezone.utc)
+    changed = 0
+    for p in data["picks"].values():
+        if p.get("integrity"):
+            continue
+        p["integrity"] = INTEGRITY_PRE_FIX
+        p.setdefault("annotations", []).append({
+            "at": now.isoformat(timespec="seconds"), "field": "integrity", "from": None,
+            "to": INTEGRITY_PRE_FIX,
+            "reason": "locked before the 2026-12 cutoff audit; the source snapshot may include "
+                      "target-week stats (legacy Sep-8 date synthesis)"})
+        changed += 1
+    if changed:
+        _log(data, "audit_integrity", changed=changed)
+    return {"annotated": changed}
 
 
 # ── high-level operations (CLI / API) ──────────────────────────────────────

@@ -7,6 +7,12 @@ firstmate invocation) needs this path shim.
 
 from __future__ import annotations
 
+import os
+
+# Hermetic tests: never download the nflverse schedule (propmodel/schedule.py).
+os.environ.setdefault("PROPMODEL_NO_NETWORK", "1")
+
+
 import sys
 from pathlib import Path
 

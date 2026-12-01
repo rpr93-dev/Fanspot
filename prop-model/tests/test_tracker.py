@@ -255,3 +255,52 @@ def test_week_start_groups_thursday_to_monday():
     mon = datetime(2026, 12, 1, 1, 15, tzinfo=timezone.utc)    # Mon night ET
     assert T.week_start(thu) == T.week_start(mon) == "2026-11-24"
     assert T.nfl_season(datetime(2027, 1, 5, tzinfo=timezone.utc)) == 2026
+
+
+# ── 2026-12 audit: integrity, zero stats, V5 separation ─────────────────────
+
+def test_pre_fix_snapshot_is_flagged_not_dropped_and_verified_when_marked():
+    data = _empty()
+    T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
+    assert {p["integrity"] for p in data["picks"].values()} == {T.INTEGRITY_PRE_FIX}
+    assert all(p["annotations"] and p["annotations"][0]["to"] == T.INTEGRITY_PRE_FIX for p in data["picks"].values())
+    g = _game()
+    g["pre"]["meta"]["cutoffPolicy"] = T.CUTOFF_POLICY
+    d2 = _empty()
+    T.lock_game(d2, KEY, g, now=KICK - timedelta(hours=2))
+    assert {p["integrity"] for p in d2["picks"].values()} == {T.INTEGRITY_VERIFIED}
+
+
+def test_audit_annotates_legacy_picks_once_without_touching_locked_fields():
+    data, _ = _locked()
+    for p in data["picks"].values():
+        p.pop("integrity"); p.pop("annotations")
+    locked = {pid: {k: p.get(k) for k in T.LOCKED_FIELDS} for pid, p in data["picks"].items()}
+    assert T.audit_integrity(data)["annotated"] == 4
+    assert T.audit_integrity(data)["annotated"] == 0
+    for pid, p in data["picks"].items():
+        assert {k: p.get(k) for k in T.LOCKED_FIELDS} == locked[pid]
+        assert len(p["annotations"]) == 1
+
+
+def test_active_player_with_no_stat_line_settles_as_zero_only_with_snaps():
+    data, g = _locked()
+    _final(g, {"Jared Goff": {"passing_yards": 230}, "Jahmyr Gibbs": {"rushing_yards": None}})
+    gibbs = T.pick_id("v3", KEY, "Jahmyr Gibbs", "rushing_yards")
+    T.settle_game(data, KEY, g, official={"__participants__": {"jahmyr gibbs": True}}, now=KICK + timedelta(hours=6))
+    pk = data["picks"][gibbs]
+    assert pk["actual"] == 0.0 and pk["status"] == T.outcome(pk["side"], pk["line"], 0.0)
+    assert data["picks"][gibbs]["settlement"]["source"] == "snap_counts_zero_stat"
+    data2, g2 = _locked()
+    _final(g2, {"Jared Goff": {"passing_yards": 230}, "Jahmyr Gibbs": {"rushing_yards": None}})
+    T.settle_game(data2, KEY, g2, official={"__participants__": {"jahmyr gibbs": False}}, now=KICK + timedelta(hours=6))
+    assert data2["picks"][gibbs]["status"] == "awaiting_verification"   # no offensive snaps: unverified, not zero
+
+
+def test_v5_rows_are_tracked_as_their_own_version():
+    g = _game()
+    g["pre"]["meta"]["v5Rows"] = [{**g["pre"]["meta"]["v4Rows"][0]}]
+    data = _empty()
+    T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
+    assert T.pick_id("v5", KEY, "Jared Goff", "passing_yards") in data["picks"]
+    assert sum(p["modelVersion"] == "v5" for p in data["picks"].values()) == 1

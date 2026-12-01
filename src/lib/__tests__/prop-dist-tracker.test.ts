@@ -46,6 +46,7 @@ function pick(over: Partial<TrackerPick>): TrackerPick {
     projection: 250, side: 'over', line: 245.5, odds: -110, predictionAt: '2026-11-28T18:00:00+00:00',
     oddsAt: '2026-11-28T18:00:00+00:00', lockedAt: '2026-11-28T18:00:00+00:00', stake: 100, playable: true,
     invalidReasons: [], headline: false, origin: 'live', excluded: null, status: 'won', actual: 260, settledAt: 'x',
+    integrity: 'verified',
     ...over,
   }
 }
@@ -110,6 +111,13 @@ describe('propTracker aggregation', () => {
     expect(filterPicks(all, { ...base, stat: 'receptions' })).toHaveLength(1)
     expect(filterPicks(all, { ...base, side: 'under' })).toHaveLength(1)
     expect(latestWeek(all).weekStart).toBe('2026-11-24')
+  })
+
+  it('pre-fix (unverified) picks are excluded by default and countable on request', () => {
+    const all = [pick({}), pick({ integrity: 'unverified_pre_cutoff_fix' }), pick({ integrity: undefined })]
+    const base = { version: 'v4', scope: 'all' as const, pool: 'playable' as const }
+    expect(filterPicks(all, base)).toHaveLength(1)
+    expect(filterPicks(all, { ...base, verifiedOnly: false })).toHaveLength(3)
   })
 
   it('standardized -110 estimate is reported separately from recorded odds', () => {

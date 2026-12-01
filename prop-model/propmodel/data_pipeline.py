@@ -158,19 +158,21 @@ def normalize_weekly(weekly: pd.DataFrame) -> pd.DataFrame:
 
     Accepts both the nflfastR ``weekly`` schema (``recent_team``, ``gameday``,
     ``games``) and the nflverse ``stats_player`` files (``team``, no game dates).
-    When dates are absent, a ``gameday`` is synthesized from season/week
-    (kickoff ≈ Sep 8, one game per week) so staleness checks and the missed-game
-    window keep working.
+
+    Game dates come from :mod:`propmodel.schedule` (``gameday`` +
+    ``kickoff_utc`` + ``gameday_source``): native dates are kept, missing dates
+    are joined from the real nflverse schedule, and only when no schedule is
+    available a CONSERVATIVE date (the last day of the real NFL week) is used.
+    The pre-2026-12 synthesis (``Sep 8 + 7*(week-1)``) fell early in the week
+    and let a game's own stats into its as-of projection; frames cached with
+    that legacy date are detected and re-dated here.
     """
+    from .schedule import attach_dates
+
     df = weekly.copy()
     if "recent_team" not in df.columns and "team" in df.columns:
         df["recent_team"] = df["team"]
-    if "gameday" not in df.columns and {"season", "week"}.issubset(df.columns):
-        season = pd.to_numeric(df["season"], errors="coerce").fillna(1970).astype(int)
-        week = pd.to_numeric(df["week"], errors="coerce").fillna(1).astype(int)
-        start = pd.to_datetime(season.astype(str) + "-09-08", errors="coerce")
-        df["gameday"] = start + pd.to_timedelta((week - 1) * 7, unit="D")
-    return df
+    return attach_dates(df)
 
 
 def weekly_is_usable(weekly: pd.DataFrame | None) -> bool:

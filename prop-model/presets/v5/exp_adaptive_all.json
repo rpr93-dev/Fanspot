@@ -1,0 +1,4 @@
+{
+ "adaptive_efficiency": "changepoint",
+ "changepoint_z": 2.0
+}

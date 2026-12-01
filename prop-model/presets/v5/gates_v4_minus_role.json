@@ -1,0 +1,10 @@
+{
+ "stat_rules": {
+  "below_ev_threshold": true,
+  "extreme_market_disagreement": true,
+  "role_uncertain": false,
+  "thin_history": true,
+  "availability_doubtful": true
+ },
+ "min_ev": 0.03
+}

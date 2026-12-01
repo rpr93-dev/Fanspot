@@ -25,6 +25,7 @@ const base = {
   kickoff: '2026-11-29T18:00:00+00:00', stat: 'passing_yards', projection: 250, side: 'over', line: 245.5,
   predictionAt: '2026-11-28T18:00:00+00:00', oddsAt: '2026-11-28T18:00:00+00:00', lockedAt: 'x', stake: 100,
   invalidReasons: [], headline: false, origin: 'live', excluded: null, actual: 260, settledAt: 'x',
+  integrity: 'verified',
 }
 
 function setPicks(picks: any[]) {
@@ -64,6 +65,20 @@ describe('/api/prop-tracker', () => {
     expect(v4.summary.net).toBe(120)
     const v4all = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&pool=all'))).json()
     expect(v4all.summary.settled).toBe(2)
+  })
+
+  it('unverified pre-fix picks are excluded unless verified=0', async () => {
+    const { GET, __clearTrackerMemo } = await import('../route')
+    setPicks([
+      { ...base, id: 'x', modelVersion: 'v3', player: 'A', status: 'won', odds: -110, playable: true },
+      { ...base, id: 'y', modelVersion: 'v3', player: 'B', status: 'won', odds: -110, playable: true, integrity: 'unverified_pre_cutoff_fix' },
+    ])
+    __clearTrackerMemo()
+    const a = await (await GET(new Request('http://x/api/prop-tracker?version=v3&scope=all'))).json()
+    expect(a.summary.wins).toBe(1)
+    expect(a.meta.totals.unverified).toBe(1)
+    const b = await (await GET(new Request('http://x/api/prop-tracker?version=v3&scope=all&verified=0'))).json()
+    expect(b.summary.wins).toBe(2)
   })
 
   it('stake rescales the response only', async () => {

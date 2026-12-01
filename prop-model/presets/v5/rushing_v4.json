@@ -1,0 +1,8 @@
+{
+ "qb_role_mixture": false,
+ "adaptive_efficiency": "off",
+ "use_decomposition": true,
+ "winsorize": false,
+ "volume_halflife": 4.0,
+ "history_games": 16
+}

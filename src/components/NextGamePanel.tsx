@@ -9,10 +9,13 @@ import { computeOverUnderEdge, EDGE_STYLES, formatPrice, normalizePlayerName, pi
 import { PlayerProjections, type BookPlayer, type ProjectionRow } from '@/components/PlayerProjections'
 import { PropTableLegend } from '@/components/PropTableLegend'
 import { PropTracker } from '@/components/PropTracker'
-import { selectPickV4, type V4Dist } from '@/lib/propDist'
+import { DEFAULT_V4_SELECTION, selectPickV4, type V4Dist } from '@/lib/propDist'
 
 /** Prop-model version shown by default (V3 until Muse validates V4). */
-const DEFAULT_MODEL_VERSION: 'v3' | 'v4' = process.env.NEXT_PUBLIC_PROP_MODEL_VERSION === 'v4' ? 'v4' : 'v3'
+const DEFAULT_MODEL_VERSION: 'v3' | 'v4' | 'v5' = process.env.NEXT_PUBLIC_PROP_MODEL_VERSION === 'v4' ? 'v4'
+  : process.env.NEXT_PUBLIC_PROP_MODEL_VERSION === 'v5' ? 'v5' : 'v3'
+/** V5 selection on the page: integrity gates only (statistical gates are off by default in propmodel/v5). */
+const V5_PAGE_RULES = { missing_odds: true, stale_data: true, market_stat_mismatch: true }
 
 interface PropLine {
   market: string
@@ -318,7 +321,9 @@ export default function NextGamePanel({
   // ---- Prop Model (Python pipeline) ----
   const [modelResults, setModelResults] = useState<ModelProjection[] | null>(null)
   const [modelResultsV4, setModelResultsV4] = useState<ModelProjection[] | null>(null)
-  const [displayVersion, setDisplayVersion] = useState<'v3' | 'v4'>(DEFAULT_MODEL_VERSION)
+  const [modelResultsV5, setModelResultsV5] = useState<ModelProjection[] | null>(null)
+  const [cutoffPolicy, setCutoffPolicy] = useState<string | null>(null)
+  const [displayVersion, setDisplayVersion] = useState<'v3' | 'v4' | 'v5'>(DEFAULT_MODEL_VERSION)
   const [modelLoading, setModelLoading] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
   const [modelRunDate, setModelRunDate] = useState<string | null>(null)
@@ -460,7 +465,7 @@ export default function NextGamePanel({
       const res = await apiFetch('/api/prop-model', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targets, lines: buildLines(), preseason: !!isPreseason, eventDate, ...(isNbaModel ? { sport: 'nba' } : { modelVersion: 'both' }) }),
+        body: JSON.stringify({ targets, lines: buildLines(), preseason: !!isPreseason, eventDate, ...(isNbaModel ? { sport: 'nba' } : { modelVersion: 'all' }) }),
         signal: AbortSignal.timeout(180000),
       })
       const json = await res.json().catch(() => ({}))
@@ -469,9 +474,12 @@ export default function NextGamePanel({
       setModelResults(projs)
       const projsV4 = Array.isArray(json.projectionsV4) ? json.projectionsV4 : []
       setModelResultsV4(projsV4.length ? projsV4 : null)
+      const projsV5 = Array.isArray(json.projectionsV5) ? json.projectionsV5 : []
+      setModelResultsV5(projsV5.length ? projsV5 : null)
+      setCutoffPolicy(typeof json.cutoffPolicy === 'string' ? json.cutoffPolicy : null)
       // Persist the pre-game snapshot once per game (the ledger replaces, never
       // appends, so a repeat run can't create a second "pre" — runs-once rule).
-      recordPreSnapshot(projs, projsV4)
+      recordPreSnapshot(projs, projsV4, projsV5, typeof json.cutoffPolicy === 'string' ? json.cutoffPolicy : null)
     } catch (e: any) {
       setModelError(e?.message ?? 'Model run failed')
     } finally {
@@ -589,7 +597,7 @@ export default function NextGamePanel({
   }
 
   // Save the pre-game projection snapshot (skipped when one already exists).
-  const recordPreSnapshot = (projs: ModelProjection[], projsV4: ModelProjection[] = []) => {
+  const recordPreSnapshot = (projs: ModelProjection[], projsV4: ModelProjection[] = [], projsV5: ModelProjection[] = [], policy: string | null = cutoffPolicy) => {
     if (!eventDate || !projs.length) return
     // Write-once per game — except a partial snapshot (missing a team) may be
     // replaced by a fuller one; the server only accepts a strict player superset.
@@ -613,6 +621,7 @@ export default function NextGamePanel({
         }
       }
       const v4Rows = projsV4.map(withLine)
+      const v5Rows = projsV5.map(withLine)
       const rows = projs.map((r) => {
         const scraped = scrapedLineFor(r.player, r.stat)
         const edge = scraped ? computeOverUnderEdge(r.projection, r.pred_sd ?? null, scraped.line) : null
@@ -648,6 +657,8 @@ export default function NextGamePanel({
         // odds recorded strictly before it.
         kickoff: eventDateIso ?? null,
         ...(v4Rows.length ? { v4Rows } : {}),
+        ...(v5Rows.length ? { v5Rows } : {}),
+        ...(policy ? { cutoffPolicy: policy } : {}),
       }
       apiFetch('/api/prop-ledger', {
         method: 'POST',
@@ -801,6 +812,7 @@ export default function NextGamePanel({
     autoRanRef.current = true
     setModelResults(ledger.pre.rows)
     if (Array.isArray(ledger.pre.meta?.v4Rows) && ledger.pre.meta.v4Rows.length) setModelResultsV4(ledger.pre.meta.v4Rows)
+    if (Array.isArray(ledger.pre.meta?.v5Rows) && ledger.pre.meta.v5Rows.length) setModelResultsV5(ledger.pre.meta.v5Rows)
     try {
       setModelRunDate(new Date(ledger.pre.recordedAt).toISOString().slice(5, 16))
     } catch { setModelRunDate(null) }
@@ -1240,7 +1252,8 @@ export default function NextGamePanel({
     const idx = POS_ORDER.indexOf(p.startsWith('WR') ? 'WR' : p)
     return idx === -1 ? 99 : idx
   }
-  const activeResults = isNfl && displayVersion === 'v4' && modelResultsV4 ? modelResultsV4 : modelResults
+  const activeResults = isNfl && displayVersion === 'v4' && modelResultsV4 ? modelResultsV4
+    : isNfl && displayVersion === 'v5' && modelResultsV5 ? modelResultsV5 : modelResults
   const sortedModel = [...(activeResults ?? [])].filter((r) => {
     // Only show model results for the effective lineup (Out starters are
     // replaced by their contender before the run). In final phase the saved
@@ -1396,7 +1409,9 @@ export default function NextGamePanel({
     if (r.v4?.dist) {
       // V4: probabilities from the predictive distribution, side by EV at the
       // DraftKings price (propmodel/v4/selection.py mirror).
-      const pk = selectPickV4(r.v4.dist, book.line, book.over, book.under, r.v4.flags ?? [])
+      const pk = r.model_version === 'v5'
+        ? selectPickV4(r.v4.dist, book.line, book.over, book.under, r.v4.flags ?? [], { ...DEFAULT_V4_SELECTION, min_ev: -1, rules: V5_PAGE_RULES })
+        : selectPickV4(r.v4.dist, book.line, book.over, book.under, r.v4.flags ?? [])
       const live = pk.pOver + pk.pUnder
       return {
         book,
@@ -1415,6 +1430,8 @@ export default function NextGamePanel({
       .flatMap((g) => g.rows)
       .map((r) => ({ r, p: pickFor(r) }))
       .filter((x): x is { r: ModelProjection; p: NonNullable<ReturnType<typeof pickFor>> } => !!x.p)
+    // V5: headline picks need a fitted calibration map; none ships, so none.
+    if (displayVersion === 'v5' && modelResultsV5) return []
     if (displayVersion !== 'v4' || !modelResultsV4) {
       return priced.sort((a, b) => pickConfidencePct(b.p.edge) - pickConfidencePct(a.p.edge)).slice(0, 3)
     }
@@ -1646,13 +1663,13 @@ export default function NextGamePanel({
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <p className="fs-eyebrow" style={{ '--tint': teamColor } as React.CSSProperties}>Prop Model</p>
-              {isNfl && modelResultsV4 ? (
+              {isNfl && (modelResultsV4 || modelResultsV5) ? (
                 <div role="group" aria-label="Model version" className="flex gap-1">
-                  {(['v3', 'v4'] as const).map((v) => (
+                  {(['v3', 'v4', 'v5'] as const).filter((v) => v === 'v3' || (v === 'v4' ? !!modelResultsV4 : !!modelResultsV5)).map((v) => (
                     <button key={v} type="button" aria-pressed={displayVersion === v} onClick={() => setDisplayVersion(v)}
-                      title={v === 'v4' ? 'V4 (experimental, pending independent backtest): opportunity x efficiency, distributional probabilities, EV at the DraftKings price' : 'V3: current production model'}
+                      title={v === 'v5' ? 'V5 (experimental, pending independent backtest): V4 engine + QB role mixture; probabilities uncalibrated until a calibration map is fitted; no headline picks without calibration' : v === 'v4' ? 'V4 (experimental, pending independent backtest): opportunity x efficiency, distributional probabilities, EV at the DraftKings price' : 'V3: current production model'}
                       className={'text-[10px] px-1.5 py-0.5 rounded border ' + (displayVersion === v ? 'border-fs-gold text-fs-text bg-fs-gold/10' : 'border-fs-line text-fs-muted hover:text-fs-text')}>
-                      {v.toUpperCase()}{v === 'v4' ? ' beta' : ''}
+                      {v.toUpperCase()}{v !== 'v3' ? ' beta' : ''}
                     </button>
                   ))}
                 </div>

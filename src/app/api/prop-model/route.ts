@@ -183,8 +183,8 @@ export async function POST(request: Request) {
   // see post-kickoff news. Per-target role/status hints ride along in `targets`.
   const depthChart = Array.isArray(body?.depthChart) ? body.depthChart : null
   const preseason = !!body?.preseason
-  const modelVersion = sport === 'nfl' && (body?.modelVersion === 'both' || body?.modelVersion === 'v4')
-    ? body.modelVersion as 'both' | 'v4'
+  const modelVersion = sport === 'nfl' && ['both', 'v4', 'v5', 'all'].includes(body?.modelVersion)
+    ? body.modelVersion as 'both' | 'v4' | 'v5' | 'all'
     : 'v3'
   const cacheKey = resultCacheKey({
     targets: normalizeTargets(targets),
@@ -195,9 +195,14 @@ export async function POST(request: Request) {
   const respond = (rows: unknown[], cached: boolean) => {
     const v3 = (rows as any[]).filter((r) => (r?.model_version ?? 'v3') === 'v3')
     const v4 = (rows as any[]).filter((r) => r?.model_version === 'v4')
+    const v5 = (rows as any[]).filter((r) => r?.model_version === 'v5')
     return NextResponse.json({
-      projections: modelVersion === 'v4' ? v4 : v3,
-      ...(modelVersion !== 'v3' ? { projectionsV4: v4 } : {}),
+      projections: modelVersion === 'v4' ? v4 : modelVersion === 'v5' ? v5 : v3,
+      ...(modelVersion === 'both' || modelVersion === 'all' || modelVersion === 'v4' ? { projectionsV4: v4 } : {}),
+      ...(modelVersion === 'all' || modelVersion === 'v5' ? { projectionsV5: v5 } : {}),
+      // Leakage-safe history cutoff (propmodel/schedule.py). Pre-game snapshots
+      // store it; the simulated tracker marks snapshots without it unverified.
+      cutoffPolicy: 'schedule-v2',
       source: 'prop-model',
       ...(cached ? { cached: true } : {}),
     })

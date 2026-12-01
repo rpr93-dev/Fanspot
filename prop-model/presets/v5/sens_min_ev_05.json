@@ -1,0 +1,6 @@
+{
+ "stat_rules": {
+  "below_ev_threshold": true
+ },
+ "min_ev": 0.05
+}

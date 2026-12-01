@@ -1,0 +1,4 @@
+{
+ "market_blend_method": "prob_linear",
+ "market_blend_weight": 0.75
+}

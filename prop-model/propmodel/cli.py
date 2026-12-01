@@ -85,10 +85,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache-dir", default="cache", help="disk cache directory (default ./cache)")
     p.add_argument("--no-cache", action="store_true", help="skip the disk cache")
     p.add_argument("--verbose", action="store_true", help="debug logging")
-    p.add_argument("--model-version", choices=["v3", "v4", "both"], default="v3",
+    p.add_argument("--as-of-ts", help="prediction timestamp (ISO, UTC if no offset). Stricter than --as-of: a game's stats are usable only from kickoff + 4h (needs the schedule's kickoff times; unknown kickoffs fall back to the previous calendar day). Overrides --as-of.")
+    p.add_argument("--no-schedule-fetch", action="store_true", help="never download the nflverse schedule (use the cached copy, else conservative week-end dates)")
+    p.add_argument("--model-version", choices=["v3", "v4", "v5", "both", "all"], default="v3",
                    help="NFL model version: v3 (default, unchanged), v4 (opportunity x efficiency, "
                         "distributional), or both (each target emitted once per version)")
     p.add_argument("--v4-config", help="V4 config override JSON (see propmodel/v4/config.py; unknown keys are rejected)")
+    p.add_argument("--v5-config", help="V5 config override JSON (see propmodel/v5/config.py and presets/v5/)")
+    p.add_argument("--calibration", help="fitted calibration map (fanspot-calibration/1 JSON from calibrate.py); V5 reports raw AND calibrated probabilities")
     return p
 
 
@@ -692,7 +696,7 @@ def _project_one(
 def _project_one_v4(
     target: dict, weekly: pd.DataFrame, lines_provider, cfg, args,
     memo: "RunMemo", known_codes: set[str] | None = None,
-    history_cutoff=None, depth_entries=None,
+    history_cutoff=None, depth_entries=None, version: str = "v4", calibration: dict | None = None,
 ):
     """V4 projection for one target (see propmodel/v4). Returns (FullProjection, v4 dict)."""
     from .v4.league import build_context
@@ -740,9 +744,15 @@ def _project_one_v4(
     )
     starter = _starter_prior_for(memo, weekly, stat, as_of=history_cutoff,
                                  player_position=getattr(hist, "position", None))
-    res = project_v4(hist, rows, ctx, cfg, opponent=opponent, implied_total=implied,
-                     role_info=role_info, starter_prior=starter,
-                     prior=None if target.get("prior") is None else float(target["prior"]))
+    prior_arg = None if target.get("prior") is None else float(target["prior"])
+    if version == "v5":
+        from .v5.independent import PASSING_STATS, project_v5, team_context_for
+        tctx = team_context_for(weekly, team, pid) if (pid and spec.key in PASSING_STATS) else None
+        res = project_v5(hist, rows, ctx, cfg, opponent=opponent, implied_total=implied,
+                         role_info=role_info, starter_prior=starter, prior=prior_arg, team_context=tctx)
+    else:
+        res = project_v4(hist, rows, ctx, cfg, opponent=opponent, implied_total=implied,
+                         role_info=role_info, starter_prior=starter, prior=prior_arg)
     res.projection.player_name = player
     v4 = dict(res.v4)
     line = target.get("line")
@@ -753,9 +763,16 @@ def _project_one_v4(
                 mismatch = get_stat(target["market_stat"]).key != spec.key
             except ValueError:
                 mismatch = True
-        pick = select_pick(v4["dist"], float(line), target.get("over_odds"), target.get("under_odds"),
-                           cfg, row_flags=v4.get("flags"), market_stat_mismatch=mismatch)
-        v4["market"] = pick.to_dict()
+        if version == "v5":
+            from .v5.selection import select_pick_v5
+            v4["market"] = select_pick_v5(v4["dist"], float(line), target.get("over_odds"),
+                                          target.get("under_odds"), cfg, row_flags=v4.get("flags"),
+                                          market_stat_mismatch=mismatch, calibration=calibration,
+                                          stat=spec.key)
+        else:
+            pick = select_pick(v4["dist"], float(line), target.get("over_odds"), target.get("under_odds"),
+                               cfg, row_flags=v4.get("flags"), market_stat_mismatch=mismatch)
+            v4["market"] = pick.to_dict()
     v4["team"] = team
     v4["opponent"] = opponent
     return res.projection, v4
@@ -789,15 +806,37 @@ def main(argv: list[str] | None = None) -> int:
         # Strictly-before semantics: an event on DATE may not use games played
         # on/after DATE (same-week early games leaking into later ones).
         history_cutoff = event_date - timedelta(days=1)
+    cutoff_ts = None
+    if getattr(args, "as_of_ts", None):
+        try:
+            cutoff_ts = pd.Timestamp(args.as_of_ts)
+            cutoff_ts = cutoff_ts.tz_localize("UTC") if cutoff_ts.tzinfo is None else cutoff_ts.tz_convert("UTC")
+        except (ValueError, TypeError):
+            logger.error("--as-of-ts must be an ISO timestamp, got %r", args.as_of_ts)
+            return 2
+        history_cutoff = cutoff_ts.tz_convert(None).date()
+
+    # Real game dates (nflverse schedule) BEFORE the weekly frame is
+    # normalized, so no row carries a synthesized date (see propmodel/schedule).
+    from .schedule import available_before, load_schedule
+    load_schedule(args.cache_dir, fetch=not getattr(args, "no_schedule_fetch", False))
 
     try:
-        weekly = _load_weekly(args)
+        weekly = normalize_weekly(_load_weekly(args))
     except Exception as e:  # noqa: BLE001 — a hard data failure must stop the run
         logger.error("Failed to load weekly data: %s", e)
         return 1
     if warm_only:
         logger.info("Warm-up complete: %d weekly rows available", len(weekly))
         return 0
+    if history_cutoff is not None or cutoff_ts is not None:
+        # Single choke point: every feature source (player history, opponent
+        # rates, position / starter priors, V4/V5 league context) reads THIS
+        # frame, which holds only games whose stats existed before the cutoff.
+        before = len(weekly)
+        weekly = weekly[available_before(weekly, cutoff_date=history_cutoff, cutoff_ts=cutoff_ts)]
+        logger.info("as-of cutoff %s%s: %d of %d weekly rows usable", history_cutoff,
+                    f" / ts {cutoff_ts}" if cutoff_ts is not None else "", len(weekly), before)
 
     known_codes = team_codes_in_frame(weekly)
     try:
@@ -826,8 +865,9 @@ def main(argv: list[str] | None = None) -> int:
     v4_blocks: list[dict | None] = []
     priors: dict[str, float] = {}
     memo = RunMemo()
-    run_v3 = args.model_version in ("v3", "both")
-    run_v4 = args.model_version in ("v4", "both")
+    run_v3 = args.model_version in ("v3", "both", "all")
+    run_v4 = args.model_version in ("v4", "both", "all")
+    run_v5 = args.model_version in ("v5", "all")
     v4_cfg = None
     if run_v4:
         from .v4.config import load_config
@@ -836,6 +876,24 @@ def main(argv: list[str] | None = None) -> int:
             v4_cfg = load_config(raw)
         except (ValueError, OSError) as e:
             logger.error("Bad --v4-config: %s", e)
+            return 2
+    v5_cfg = None
+    calibration = None
+    if run_v5:
+        from .v5.calibration import load as load_calibration
+        from .v5.config import load_config as load_v5
+        try:
+            raw5 = json.loads(Path(args.v5_config).read_text(encoding="utf-8")) if args.v5_config else None
+            v5_cfg = load_v5(raw5)
+            calibration = load_calibration(args.calibration) if args.calibration else None
+            if calibration and history_cutoff is not None and calibration.get("trained_through") \
+                    and str(calibration["trained_through"])[:10] > str(history_cutoff):
+                logger.error("calibration trained through %s is later than the cutoff %s — refusing "
+                             "(future outcomes would enter the calibration)", calibration["trained_through"],
+                             history_cutoff)
+                return 2
+        except (ValueError, OSError) as e:
+            logger.error("Bad --v5-config/--calibration: %s", e)
             return 2
     for t in (targets if run_v3 else []):
         try:
@@ -869,6 +927,38 @@ def main(argv: list[str] | None = None) -> int:
         versions.append("v4")
         v4_blocks.append(block)
         v4_rows.append((len(projections) - 1, block))
+
+    v5_rows: list[tuple[int, dict]] = []
+    for t in (targets if run_v5 else []):
+        try:
+            fp, block = _project_one_v4(
+                t, weekly, lines_provider, v5_cfg, args, memo,
+                known_codes=known_codes, history_cutoff=history_cutoff,
+                depth_entries=depth_entries, version="v5", calibration=calibration,
+            )
+        except Exception as e:  # noqa: BLE001 — keep the batch alive
+            logger.error("V5 target (%s, %s) failed: %s", t.get("player"), t.get("stat"), e)
+            fp, block = _failed_projection(t, e), {"model_version": "v5", "flags": [], "dist": None}
+        projections.append(fp)
+        versions.append("v5")
+        v4_blocks.append(block)
+        v5_rows.append((len(projections) - 1, block))
+    if v5_rows:
+        from .v5.selection import headlines_v5
+        cands = []
+        for idx, b in v5_rows:
+            m = b.get("market")
+            if not m:
+                continue
+            game = "|".join(sorted([str(b.get("team") or ""), str(b.get("opponent") or "")]))
+            cands.append({"id": idx, "player": projections[idx].player_name, "team": b.get("team"),
+                          "game": game, "stat": projections[idx].stat.key, "side": m["side"],
+                          "ev": m.get("ev_cal"), "p_win": m.get("p_win_cal") or 0, "playable": m.get("playable")})
+        heads, status = headlines_v5(cands, v5_cfg, calibrated=bool(calibration and calibration.get("method") != "identity"))
+        for idx, b in v5_rows:
+            if b.get("market"):
+                b["market"]["headline"] = idx in set(heads)
+                b["market"]["headline_status"] = status
 
     # V4 headline picks across the batch (only rows priced in the batch).
     if v4_rows:

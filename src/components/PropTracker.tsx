@@ -25,7 +25,7 @@ interface TrackerResponse {
     trackingStart: string | null
     versions: string[]
     latestWeekStart: string | null
-    totals: { recorded: number; live: number; backfill: number; excludedMissingOdds: number; excludedWithResult: number }
+    totals: { recorded: number; live: number; backfill: number; excludedMissingOdds: number; excludedWithResult: number; unverified?: number }
   }
 }
 
@@ -124,8 +124,9 @@ function PnlChart({ series, stake }: { series: TrackerSummary['series']; stake: 
   )
 }
 
-export function PropTracker({ version: displayedVersion, teamColor }: { version: 'v3' | 'v4'; teamColor: string }) {
-  const [version, setVersion] = useState<'v3' | 'v4'>(displayedVersion)
+export function PropTracker({ version: displayedVersion, teamColor }: { version: 'v3' | 'v4' | 'v5'; teamColor: string }) {
+  const [version, setVersion] = useState<'v3' | 'v4' | 'v5'>(displayedVersion)
+  const [verified, setVerified] = useState<'1' | '0'>('1')
   useEffect(() => { setVersion(displayedVersion) }, [displayedVersion])
   const [scope, setScope] = useState<Scope>('season')
   const [pool, setPool] = useState<Pool>('playable')
@@ -142,11 +143,11 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
   const reqRef = useRef(0)
   const LIMIT = 25
 
-  useEffect(() => { setPage(0) }, [version, scope, pool, stat, side])
+  useEffect(() => { setPage(0) }, [version, scope, pool, stat, side, verified])
   useEffect(() => {
     const id = ++reqRef.current
     setLoading(true)
-    const q = new URLSearchParams({ version, scope, pool, stat, side, stake: String(stake), offset: String(page * LIMIT), limit: String(LIMIT) })
+    const q = new URLSearchParams({ version, scope, pool, stat, side, verified, stake: String(stake), offset: String(page * LIMIT), limit: String(LIMIT) })
     apiFetch(`/api/prop-tracker?${q.toString()}`, { signal: AbortSignal.timeout(15000) })
       .then(async (r) => {
         if (!r.ok) throw new Error(`Tracker returned ${r.status}`)
@@ -155,7 +156,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
       .then((j: TrackerResponse) => { if (id === reqRef.current) { setData(j); setError(null) } })
       .catch((e) => { if (id === reqRef.current) setError(e?.message ?? 'Tracker failed to load') })
       .finally(() => { if (id === reqRef.current) setLoading(false) })
-  }, [version, scope, pool, stat, side, stake, page, nonce])
+  }, [version, scope, pool, stat, side, verified, stake, page, nonce])
 
   const commitStake = () => {
     const v = Number(stakeText)
@@ -190,7 +191,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
           <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-fs-gold/15 text-fs-gold" title="Hypothetical results only. No real bets are placed.">Simulation · not real bets</span>
         </div>
         <div className="flex items-center gap-3">
-          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v3', label: 'V3' }, { v: 'v4', label: 'V4' }]} />
+          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v3', label: 'V3' }, { v: 'v4', label: 'V4' }, { v: 'v5', label: 'V5' }]} />
           <label className="flex items-center gap-1 text-[11px] text-fs-muted">
             Stake $
             <input
@@ -235,6 +236,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <Chips label="Time range" value={scope} onChange={setScope} options={[{ v: 'week', label: 'This week' }, { v: 'season', label: 'Season' }, { v: 'all', label: 'All history' }]} />
         <Chips label="Pick pool" value={pool} onChange={setPool} options={[{ v: 'playable', label: 'All playable' }, { v: 'headline', label: 'Headline only' }, { v: 'all', label: 'Incl. invalidated' }]} />
+        <Chips label="Record integrity" value={verified} onChange={setVerified} options={[{ v: '1', label: 'Verified only' }, { v: '0', label: 'Incl. unverified' }]} />
         <Chips label="Side" value={side} onChange={setSide} options={[{ v: 'all', label: 'Over + Under' }, { v: 'over', label: 'Overs' }, { v: 'under', label: 'Unders' }]} />
         <label className="text-[11px] text-fs-muted flex items-center gap-1">
           Stat
@@ -250,6 +252,9 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
         {s && s.settled > 0 ? <> · at a standardized −110 the same picks would be <span className={tone(s.netAtMinus110)}>{money(s.netAtMinus110)}</span> (estimate)</> : null}
         {data && data.meta.totals.excludedMissingOdds > 0 ? <> · {data.meta.totals.excludedMissingOdds} prediction{data.meta.totals.excludedMissingOdds === 1 ? '' : 's'} had no recorded odds and are excluded</> : null}
         {pool === 'all' ? ' · includes invalidated picks (not part of the default simulation)' : ''}
+        {data && (data.meta.totals.unverified ?? 0) > 0 ? (
+          <> · {data.meta.totals.unverified} pick{data.meta.totals.unverified === 1 ? '' : 's'} flagged <span title="Locked from a pre-game snapshot produced before the 2026-12 data-cutoff fix: the projection may have included the target week's own stats. Kept for audit, excluded from verified totals.">unverified (pre-fix)</span>{verified === '1' ? ' and excluded' : ' — included in these totals'}</>
+        ) : null}
       </p>
 
       <button type="button" aria-expanded={open} aria-controls="prop-tracker-history" onClick={() => setOpen((o) => !o)} className="mt-2 text-[11px] text-fs-gold hover:underline">

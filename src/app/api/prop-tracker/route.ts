@@ -23,7 +23,7 @@ import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPic
 
 const TRACKER_PATH = path.join(MODEL_DIR, 'tracker', 'tracker.json')
 const MAX_LIMIT = 200
-const VERSIONS = new Set(['v3', 'v4'])
+const VERSIONS = new Set(['v3', 'v4', 'v5'])
 const STATS = new Set(['all', 'passing_yards', 'rushing_yards', 'receiving_yards', 'receptions'])
 
 let memo: { mtimeMs: number; picks: TrackerPick[] } | null = null
@@ -56,7 +56,7 @@ function keyOf(team: unknown, opponent: unknown, eventDate: unknown): string | n
 export async function GET(request: Request) {
   const sp = new URL(request.url).searchParams
   const version = sp.get('version') ?? 'v3'
-  if (!VERSIONS.has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be v3 or v4' }, { status: 400 })
+  if (!VERSIONS.has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be v3, v4 or v5' }, { status: 400 })
   const scope = (sp.get('scope') ?? 'season') as TrackerFilter['scope']
   if (!['week', 'season', 'all'].includes(scope)) return NextResponse.json({ error: 'BAD_SCOPE', message: 'scope must be week, season or all' }, { status: 400 })
   const pool = (sp.get('pool') ?? 'playable') as TrackerFilter['pool']
@@ -76,7 +76,8 @@ export async function GET(request: Request) {
   const weekStart = sp.get('weekStart') && /^\d{4}-\d{2}-\d{2}$/.test(sp.get('weekStart')!) ? sp.get('weekStart')! : latest.weekStart ?? undefined
   const seasonRaw = sp.get('season')
   const season = seasonRaw && /^\d{4}$/.test(seasonRaw) ? Number(seasonRaw) : latest.season ?? undefined
-  const filter: TrackerFilter = { version, scope, pool, stat, side, weekStart, season }
+  const verifiedOnly = sp.get('verified') !== '0'
+  const filter: TrackerFilter = { version, scope, pool, stat, side, weekStart, season, verifiedOnly }
   const rows = filterPicks(versionPicks, filter)
   const summary = summarize(rows, stake)
 
@@ -102,6 +103,7 @@ export async function GET(request: Request) {
         backfill: versionPicks.length - live.length,
         excludedMissingOdds: excluded.length,
         excludedWithResult: excludedSettled.length,
+        unverified: versionPicks.filter((p) => p.integrity !== 'verified').length,
       },
     },
   })
