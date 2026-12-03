@@ -92,6 +92,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="NFL model version: auto (default) runs V6 for every stat it models and V3 for the "
                         "rest; v6 requires --as-of-ts; v3 is the legacy engine retained as the touchdown fallback")
     p.add_argument("--v6-config", help="V6 config override JSON (propmodel/v6/config.py)")
+    p.add_argument("--warm-v6-sources", action="store_true",
+                   help="download/cache the V6 nflreadpy sources (player stats, schedules, snaps, "
+                        "pbp, injuries, depth charts) and exit — used by the deploy warm-up")
     return p
 
 
@@ -696,6 +699,33 @@ def _project_one(
 
 
 
+def _v6_reason(prefix: str, exc: Exception) -> str:
+    """One-line refusal reason: the error class and a truncated message."""
+    msg = " ".join(str(exc).split())[:180]
+    return f"{prefix}: {type(exc).__name__}: {msg}" if msg else f"{prefix}: {type(exc).__name__}"
+
+
+def _v6_refusal_rows(targets: list[dict], reason: str) -> list[dict]:
+    """Per-target refusal rows — the CLI's documented batch contract.
+
+    A missing source or a failed batch must produce rows naming the cause, not
+    a traceback and a non-zero exit: the API route turns that into a 500 and
+    the panel shows nothing at all.
+    """
+    return [{"player": t.get("player"), "stat": t.get("stat"), "team": t.get("team"),
+             "model_version": "v6", "refused_reason": reason} for t in targets]
+
+
+def _v6_emit(args, rows: list[dict]) -> int:
+    text = json.dumps(rows, indent=2, default=str)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        logger.info("Wrote %d V6 rows to %s", len(rows), args.output)
+    else:
+        print(text)
+    return 0
+
+
 def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
     """V6 batch path (propmodel/v6). ``--as-of-ts`` is REQUIRED: V6 never
     falls back to a calendar-date cutoff."""
@@ -713,9 +743,23 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
         logger.error("Bad --v6-config: %s", e)
         return 2
     y = cutoff_ts.year if cutoff_ts.month >= 3 else cutoff_ts.year - 1
-    frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir)
-    st = frames["stats"]
+    try:
+        frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir)
+    except Exception as e:  # noqa: BLE001 — a broken source becomes refusal rows
+        logger.error("V6 sources unavailable: %s", e)
+        return _v6_emit(args, _v6_refusal_rows(targets, _v6_reason("V6_SOURCES_UNAVAILABLE", e)))
+    st = frames.get("stats")
+    if st is None or st.empty or "player_id" not in st.columns or "team" not in st.columns:
+        logger.error("V6 sources unavailable: no usable player-stats frame")
+        return _v6_emit(args, _v6_refusal_rows(
+            targets,
+            "V6_SOURCES_UNAVAILABLE: no player-stats source in the V6 cache — it needs network "
+            "access and nflreadpy (run: --warm-v6-sources)",
+        ))
     name_col = "player_display_name" if "player_display_name" in st.columns else "player_name"
+    if name_col not in st.columns:
+        return _v6_emit(args, _v6_refusal_rows(
+            targets, "V6_SOURCES_UNAVAILABLE: the player-stats source has no name column"))
     st = st.assign(_n=st[name_col].map(norm_name))
     out_targets, refused = [], []
     for t in targets:
@@ -737,17 +781,14 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
                                         kickoff_utc=pd.Timestamp(t["kickoff_utc"]), as_of_utc=cutoff_ts,
                                         line=t.get("line"), over_odds=t.get("over_odds"),
                                         under_odds=t.get("under_odds"))))
-    res = project_batch([v for _, v in out_targets], cfg, frames)
+    try:
+        res = project_batch([v for _, v in out_targets], cfg, frames)
+    except Exception as e:  # noqa: BLE001 — refuse per target instead of aborting
+        logger.error("V6 projection failed: %s", e)
+        return _v6_emit(args, _v6_refusal_rows(targets, _v6_reason("V6_RUN_FAILED", e)))
     for (t, _), r in zip(out_targets, res):
         r["player"] = t["player"]
-    results = res + refused
-    text = json.dumps(results, indent=2, default=str)
-    if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
-        logger.info("Wrote %d V6 rows to %s", len(results), args.output)
-    else:
-        print(text)
-    return 0
+    return _v6_emit(args, res + refused)
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
@@ -757,6 +798,19 @@ def main(argv: list[str] | None = None) -> int:
         from .nba.runner import run_nba
 
         return run_nba(args)
+
+    if getattr(args, "warm_v6_sources", False):
+        # The first live V6 request would otherwise pull the sources inside the
+        # API route's 170 s timeout; deploy runs this in the background.
+        from .v6 import sources as S6
+
+        today = date.today()
+        y = today.year if today.month >= 3 else today.year - 1
+        frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir)
+        st = frames.get("stats")
+        n = 0 if st is None else len(st)
+        logger.info("V6 source warm-up complete: %d player-stat rows", n)
+        return 0 if n else 1
 
     try:
         targets = _targets_from_args(args)

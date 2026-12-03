@@ -49,6 +49,21 @@ def main(argv=None) -> int:
             out = T.run_lock(ledger, tracker, args.game, origin="live", week=args.week, event_id=args.event_id)
         elif args.command == "backfill":
             out = T.run_lock(ledger, tracker, args.game, origin="backfill")
+            # Backfill replays pre-kickoff snapshots from the ledger. With no
+            # ledger there is nothing to replay; say so rather than returning an
+            # empty result that reads like success.
+            from propmodel.ledger import ledger_path as _ledger_path
+
+            led = T.read_ledger(ledger)
+            out["ledger"] = str(Path(ledger) if ledger else _ledger_path())
+            out["games"] = len(led.get("games") or {})
+            if not out["games"]:
+                out["hint"] = (
+                    "nothing to replay: backfill locks picks from pre-kickoff ledger snapshots, "
+                    "so copy the production ledger.json into prop-model/ledger/ first"
+                )
+            elif not out["results"]:
+                out["hint"] = "ledger games were found but none produced a new pick"
         elif args.command == "settle":
             status = json.loads(Path(args.game_status_json).read_text()) if args.game_status_json else None
             if args.game_status and args.game and len(args.game) == 1:

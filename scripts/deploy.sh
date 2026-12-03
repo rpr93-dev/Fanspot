@@ -131,6 +131,26 @@ if ! git -C "$ROOT" diff --quiet "$PREV" "$TARGET" -- package.json package-lock.
   ( cd "$ROOT" && "$NPM" ci --no-audit --no-fund ) >>"$LOG" 2>&1 || { log "npm ci failed"; exit 1; }
 fi
 
+# V6 (the standard prop model) imports nflreadpy/polars/lightgbm, which only
+# exist in prop-model/.venv when requirements.txt was installed there. Deploy
+# used to skip that, so every V6 request died with ModuleNotFoundError.
+# Install when requirements.txt changed *or* when a V6 dependency is missing:
+# the rollout that introduced those deps shipped before this step existed, so a
+# diff-only check would never repair the already-broken venv.
+if [ -x "$ROOT/prop-model/.venv/bin/pip" ] && { \
+     ! git -C "$ROOT" diff --quiet "$PREV" "$TARGET" -- prop-model/requirements.txt || \
+     ! "$ROOT/prop-model/.venv/bin/python" -c "import nflreadpy, lightgbm, polars, pyarrow, sklearn" >/dev/null 2>&1; }; then
+  log "prop-model .venv is missing V6 deps; installing requirements"
+  ( cd "$ROOT/prop-model" && .venv/bin/pip install --disable-pip-version-check -q -r requirements.txt ) >>"$LOG" 2>&1 \
+    || log "WARNING: prop-model pip install failed (V3 unaffected; V6 rows will refuse)"
+fi
+
+# Frozen V6 models are tracked in git (the rest of cache/ is ignored). Without
+# them every V6 row refuses with NO_FROZEN_MODEL.
+if ! ls "$ROOT"/prop-model/cache/v6/models/*.pkl >/dev/null 2>&1; then
+  log "WARNING: no frozen V6 models under prop-model/cache/v6/models"
+fi
+
 # Turbopack chokes on prop-model/.venv, so move it outside the tree for the build.
 VENV="$ROOT/prop-model/.venv"
 VENV_TMP="/tmp/fanspot-deploy-venv.$$"
@@ -149,6 +169,13 @@ build() { ( cd "$ROOT" && rm -rf .next && NEXT_TELEMETRY_DISABLED=1 "$NPM" run b
 
 if build >>"$LOG" 2>&1; then
   restore_venv
+  # The first V6 request would download ~100 MB of nflreadpy sources inside the
+  # route's 170 s timeout; warm them in the background instead of blocking deploy.
+  if [ -x "$ROOT/prop-model/.venv/bin/python" ]; then
+    ( cd "$ROOT/prop-model" && nohup .venv/bin/python -m propmodel.cli --warm-v6-sources \
+        --cache-dir "$ROOT/prop-model/cache" >>"$STATE_DIR/v6-warm.log" 2>&1 & ) \
+      || log "WARNING: could not start the V6 source warm-up"
+  fi
   log "build ok; restarting pm2"
   if PM2_HOME="$PM2_HOME" "$PM2" restart fanspot --update-env >>"$LOG" 2>&1; then
     printf '%s\n' "$TARGET" >"$DEPLOYED_FILE"

@@ -8,8 +8,14 @@ __pycache__/
 .venv/
 venv/
 
-# Stage-5 cache artifacts
-cache/
+# Stage-5 cache artifacts. cache/ as a whole stays untracked, but the frozen
+# V6 models are the one artifact the server cannot rebuild (it has no training
+# data), so they are re-included. Git will not re-include a file whose parent
+# directory is ignored, hence the per-directory chain.
+cache/*
+!cache/v6/
+cache/v6/*
+!cache/v6/models/
 *.parquet
 *.feather
 

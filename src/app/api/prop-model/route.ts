@@ -309,13 +309,18 @@ export async function POST(request: Request) {
     depthChart: depthChart ? JSON.stringify(depthChart) : null,
   })
 
+  // Set when the V6 run failed and its targets were re-run on V3, so the
+  // panel gets labelled v3 rows instead of a dead 500.
+  let v6Fallback: string | null = null
+
   const respond = (rows: unknown[], cached: boolean) => {
     return NextResponse.json({
       projections: rows,
       // The policy the run actually used (V6's point-in-time builder when it
       // ran); both values are tracker-verified.
-      cutoffPolicy: wantsV6 ? 'v6-pit' : 'schedule-v2',
+      cutoffPolicy: wantsV6 && !v6Fallback ? 'v6-pit' : 'schedule-v2',
       source: 'prop-model',
+      ...(v6Fallback ? { v6Fallback } : {}),
       ...(cached ? { cached: true } : {}),
     })
   }
@@ -337,26 +342,37 @@ export async function POST(request: Request) {
     const projections: any[] = []
     try {
       if (v6Targets.length) {
-        const batchPath = path.join(tmp, 'v6-batch.json')
-        const outPath = path.join(tmp, 'v6-out.json')
-        const withKickoff = v6Targets.map((t: any) => ({ ...t, kickoff_utc: kickoffUtc }))
-        await fs.writeFile(batchPath, JSON.stringify(withKickoff))
-        await runModelCli([
-          '-m', 'propmodel.cli',
-          '--input', batchPath,
-          '--output', outPath,
-          '--cache-dir', CACHE_DIR,
-          '--model-version', 'v6',
-          '--as-of-ts', asOfTs,
-        ])
-        const out = JSON.parse(await fs.readFile(outPath, 'utf-8'))
-        for (const r of Array.isArray(out) ? out : []) projections.push(mapV6Row(r))
+        try {
+          const batchPath = path.join(tmp, 'v6-batch.json')
+          const outPath = path.join(tmp, 'v6-out.json')
+          const withKickoff = v6Targets.map((t: any) => ({ ...t, kickoff_utc: kickoffUtc }))
+          await fs.writeFile(batchPath, JSON.stringify(withKickoff))
+          await runModelCli([
+            '-m', 'propmodel.cli',
+            '--input', batchPath,
+            '--output', outPath,
+            '--cache-dir', CACHE_DIR,
+            '--model-version', 'v6',
+            '--as-of-ts', asOfTs,
+          ])
+          const out = JSON.parse(await fs.readFile(outPath, 'utf-8'))
+          for (const r of Array.isArray(out) ? out : []) projections.push(mapV6Row(r))
+        } catch (err: any) {
+          // A V6 environment problem (missing nflreadpy, no frozen models, an
+          // unreadable source) must not blank the whole prop board: re-run
+          // those targets on V3, labelled v3, and say why in the response.
+          const detail = (err?.stderr || err?.message || String(err)).toString().trim()
+          v6Fallback = detail.slice(-300) || 'V6 run failed'
+          console.error('[prop-model] V6 run failed; falling back to V3:', detail.slice(-2000))
+        }
       }
 
-      if (v3Targets.length) {
+      // V6 targets join the V3 run when V6 failed, so the panel still renders.
+      const v3Run = v6Fallback ? v3Targets.concat(v6Targets) : v3Targets
+      if (v3Run.length) {
         const batchPath = path.join(tmp, 'v3-batch.json')
         const outPath = path.join(tmp, 'v3-out.json')
-        await fs.writeFile(batchPath, JSON.stringify(v3Targets))
+        await fs.writeFile(batchPath, JSON.stringify(v3Run))
         const args = [
           '-m', 'propmodel.cli',
           '--input', batchPath,
