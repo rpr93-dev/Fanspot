@@ -732,6 +732,7 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
     if cutoff_ts is None:
         logger.error("--model-version v6 requires --as-of-ts (the prediction timestamp, UTC)")
         return 2
+    from .teams import normalize_team_code
     from .tracker import norm_name
     from .v6 import sources as S6
     from .v6.api import V6Target, project_batch
@@ -761,11 +762,24 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
         return _v6_emit(args, _v6_refusal_rows(
             targets, "V6_SOURCES_UNAVAILABLE: the player-stats source has no name column"))
     st = st.assign(_n=st[name_col].map(norm_name))
+    # The dashboard sends ESPN/fantasy spellings (LAR, WSH, JAX); nflverse uses
+    # LA, WAS, JAX. Unnormalized codes match neither the player's team row nor
+    # the schedule, so every V6 line in such a game refused (GAME_NOT_FOUND)
+    # while V3 — which normalizes — projected. Same boundary rule as V3.
+    known: set[str] = set()
+    for frame in (st, frames.get("schedules")):
+        if frame is None or frame.empty:
+            continue
+        for col in ("team", "recent_team", "opponent_team", "home_team", "away_team"):
+            if col in frame.columns:
+                known |= {str(v).strip().upper() for v in frame[col].dropna().unique()}
     out_targets, refused = [], []
     for t in targets:
         pid = t.get("player_id")
+        team = normalize_team_code(str(t["team"]), known)
+        opponent = normalize_team_code(str(t.get("opponent") or ""), known)
         if not pid:
-            hit = st[(st["_n"] == norm_name(t["player"])) & (st["team"].astype(str).str.upper() == str(t["team"]).upper())]
+            hit = st[(st["_n"] == norm_name(t["player"])) & (st["team"].astype(str).str.upper() == team)]
             ids = hit["player_id"].dropna().unique()
             if len(ids) != 1:
                 refused.append({"player": t["player"], "stat": t["stat"], "model_version": "v6",
@@ -776,8 +790,8 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
             refused.append({"player": t["player"], "stat": t["stat"], "model_version": "v6",
                             "refused_reason": "KICKOFF_REQUIRED: v6 targets need kickoff_utc"})
             continue
-        out_targets.append((t, V6Target(player_id=pid, stat=t["stat"], team=str(t["team"]).upper(),
-                                        opponent=str(t.get("opponent") or "").upper(),
+        out_targets.append((t, V6Target(player_id=pid, stat=t["stat"], team=team,
+                                        opponent=opponent,
                                         kickoff_utc=pd.Timestamp(t["kickoff_utc"]), as_of_utc=cutoff_ts,
                                         line=t.get("line"), over_odds=t.get("over_odds"),
                                         under_odds=t.get("under_odds"))))
