@@ -1,6 +1,0 @@
-{
- "stat_rules": {
-  "below_calibrated_edge": true
- },
- "min_calibrated_edge": 0.02
-}

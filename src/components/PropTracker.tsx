@@ -3,7 +3,18 @@ import { apiFetch } from '@/lib/api-base'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ErrorState } from '@/components/feedback'
 import { pickProfit, TRACKED_STAT_LABELS, type TrackerPick, type TrackerSummary } from '@/lib/propTracker'
-import { V4_REASON_LABEL } from '@/lib/propDist'
+/** Why a pick was not playable (settlement/invalid-reason labels). */
+const REASON_LABEL: Record<string, string> = {
+  missing_odds: 'No recorded DraftKings price for this side',
+  thin_history: 'Too few recent games',
+  stale_data: 'Stats data is older than the game window',
+  role_uncertain: 'Role/workload uncertain (relief duty or conflicting depth chart)',
+  availability_doubtful: 'Questionable/doubtful pregame status',
+  extreme_market_disagreement: 'Model and market disagree by more than 15 percentage points — treated as a likely model/data error',
+  market_stat_mismatch: 'Book market is a different stat than the model',
+  below_ev_threshold: 'Expected value below the playable threshold',
+  missing_recorded_odds: 'Prediction existed but no DraftKings odds were recorded before kickoff',
+}
 import { formatPrice } from '@/lib/propEdge'
 
 /**
@@ -191,7 +202,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
           <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-fs-gold/15 text-fs-gold" title="Hypothetical results only. No real bets are placed.">Simulation · not real bets</span>
         </div>
         <div className="flex items-center gap-3">
-          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v3', label: 'V3' }, { v: 'v4', label: 'V4' }, { v: 'v5', label: 'V5' }, { v: 'v6', label: 'V6' }]} />
+          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v6', label: 'V6 (standard)' }, { v: 'v3', label: 'V3 (TD)' }]} />
           <label className="flex items-center gap-1 text-[11px] text-fs-muted">
             Stake $
             <input
@@ -272,7 +283,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
             <tbody>
               {data.history.rows.map((p) => {
                 const profit = pickProfit(p, stake)
-                const why = [...(p.invalidReasons ?? [])].map((r) => V4_REASON_LABEL[r] ?? r).join('; ')
+                const why = [...(p.invalidReasons ?? [])].map((r) => REASON_LABEL[r] ?? r).join('; ')
                 return (
                   <tr key={p.id} className="border-t border-fs-line/60" title={`Predicted ${p.predictionAt} · odds captured ${p.oddsAt ?? '—'}${why ? ` · ${why}` : ''}${p.settlement?.note ? ` · ${p.settlement.note}` : ''}`}>
                     <td className="px-1.5 py-1 whitespace-nowrap">{(p.teams ?? []).join(' v ')} {fmtDate(p.kickoff)}</td>

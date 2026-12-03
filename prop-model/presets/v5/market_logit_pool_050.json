@@ -1,4 +1,0 @@
-{
- "market_blend_method": "logit_pool",
- "market_blend_weight": 0.5
-}

@@ -129,7 +129,7 @@ def _run_cli(tmp_path: Path, frame: pd.DataFrame, as_of: str, version: str, extr
     return [(r["player"], r["my_projection"]) for r in json.loads(out.read_text())]
 
 
-@pytest.mark.parametrize("version", ["v3", "v4", "v5"])
+@pytest.mark.parametrize("version", ["v3"])
 def test_target_and_future_stats_cannot_change_pregame_projection(tmp_path: Path, version: str):
     as_of = "2026-10-18"  # week-6 Sunday
     base = _run_cli(tmp_path, _weekly(), as_of, version)
@@ -144,6 +144,6 @@ def test_target_and_future_stats_cannot_change_pregame_projection(tmp_path: Path
 def test_target_week_excluded_with_real_schedule(tmp_path: Path):
     (tmp_path / "cache" / "meta").mkdir(parents=True)
     S.prepare_schedule(_schedule()).to_pickle(tmp_path / "cache" / "meta" / "schedule_games.pkl")
-    a = _run_cli(tmp_path, _weekly(), "2026-10-18", "v4")
-    b = _run_cli(tmp_path, _weekly(bump={(6, "passing_yards"): 999.0}), "2026-10-18", "v4")
+    a = _run_cli(tmp_path, _weekly(), "2026-10-18", "v3")
+    b = _run_cli(tmp_path, _weekly(bump={(6, "passing_yards"): 999.0}), "2026-10-18", "v3")
     assert a == b

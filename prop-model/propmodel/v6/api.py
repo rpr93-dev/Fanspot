@@ -82,7 +82,7 @@ def _find_game(sched: pd.DataFrame, team: str, opponent: str, kickoff: pd.Timest
 
 
 def project_batch(targets: list[V6Target], cfg: V6Config | None = None, frames: dict | None = None,
-                  models: dict | None = None, calibration: dict | None = None) -> list[dict]:
+                  models: dict | None = None) -> list[dict]:
     cfg = cfg or V6Config()
     if not targets:
         return []
@@ -146,12 +146,12 @@ def project_batch(targets: list[V6Target], cfg: V6Config | None = None, frames: 
         if t.line is not None:
             pl = line_probabilities(q, qs, t.line)
             sel = select(pl["over"], pl["push"], t.line, t.over_odds, t.under_odds, mean, median,
-                         tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method, calibration=calibration, stat=t.stat)
+                         tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method)
             res["market"] = {"line": t.line, "over_odds": t.over_odds, "under_odds": t.under_odds,
                              "devig_method": cfg.devig_method, "p_market_over": sel["p_market_over"],
                              "p_model_over": round(pl["over"], 6), "p_push": round(pl["push"], 6),
-                             "p_over_final": round(pl["over"], 6), "p_cal": sel.get("p_cal"),
-                             "calibration_version": sel.get("calibration_version")}
+                             "p_over_final": round(pl["over"], 6),
+                             "p_cal": None, "calibration_version": None}
             res["selection"] = {k: sel.get(k) for k in ("side", "odds", "ev", "ev_cal", "break_even", "edge_mean",
                                                        "edge_median", "playable", "reasons")}
         out.append(res)

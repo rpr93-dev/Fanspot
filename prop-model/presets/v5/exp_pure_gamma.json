@@ -1,7 +1,0 @@
-{
- "yards_gamma_weight": {
-  "rushing_yards": 1.0,
-  "receiving_yards": 1.0,
-  "passing_yards": 1.0
- }
-}

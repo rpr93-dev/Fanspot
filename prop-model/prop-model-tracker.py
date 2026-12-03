@@ -4,7 +4,7 @@
     prop-model-tracker.py lock     [--game KEY ...] [--week N] [--event-id ID]
     prop-model-tracker.py settle   [--game KEY ...] [--game-status-json FILE]
     prop-model-tracker.py backfill            # lock every ledger game from pre-kickoff records only
-    prop-model-tracker.py summary  [--version v3|v4]
+    prop-model-tracker.py summary  [--version v3|v6]
     prop-model-tracker.py audit               # annotate pre-fix picks (integrity), idempotent
     prop-model-tracker.py resolve  --id PICK --status void|won|lost|push --note TEXT   (manual verification)
 
@@ -34,7 +34,7 @@ def main(argv=None) -> int:
     ap.add_argument("--event-id")
     ap.add_argument("--game-status-json", help="JSON {gameKey: 'canceled'|'postponed'}")
     ap.add_argument("--game-status", choices=["canceled", "postponed"], help="status for the single --game")
-    ap.add_argument("--version", choices=["v3", "v4"])
+    ap.add_argument("--version", choices=["v3", "v6"])
     ap.add_argument("--id")
     ap.add_argument("--status", choices=["void", "won", "lost", "push"])
     ap.add_argument("--note")

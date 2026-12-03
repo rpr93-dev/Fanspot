@@ -12,9 +12,7 @@ edge is reported beside it because the mean is inflated for skewed stats.
 
 from __future__ import annotations
 
-from ..v4.selection import american_payout
-from ..v5.calibration import apply as apply_calibration
-from ..v5.market import devig
+from .odds import american_payout, devig
 
 TIE_TOL = 1e-9
 
@@ -28,8 +26,7 @@ def ev(p: float, push: float, odds) -> float | None:
 
 
 def select(p_over: float, push: float, line: float, over_odds, under_odds, mean: float, median: float,
-           tie_side: str = "under", devig_method: str = "power", calibration: dict | None = None,
-           stat: str | None = None) -> dict:
+           tie_side: str = "under", devig_method: str = "power") -> dict:
     integrity = []
     if american_payout(over_odds) is None or american_payout(under_odds) is None:
         integrity.append("missing_odds")
@@ -50,11 +47,8 @@ def select(p_over: float, push: float, line: float, over_odds, under_odds, mean:
         p_side = p_over if side == "over" else 1 - p_over
         pay = american_payout(out["odds"])
         out["break_even"] = 1.0 / (1.0 + pay)
-        if calibration and calibration.get("method") not in (None, "identity"):
-            p_mkt = None if mk is None else (mk[0] if side == "over" else mk[1])
-            pc = apply_calibration(calibration, p_side, stat, p_mkt)
-            out.update({"p_cal": pc, "ev_cal": ev(pc, push, out["odds"]),
-                        "calibration_version": calibration.get("version")})
-        else:
-            out.update({"p_cal": None, "ev_cal": None, "calibration_version": None})
+        # No calibration map ships (the V5 calibration pipeline was removed), so
+        # the raw distribution probability is the reported one. The keys stay in
+        # the schema so consumers do not need a shape branch.
+        out.update({"p_cal": None, "ev_cal": None, "calibration_version": None})
     return out

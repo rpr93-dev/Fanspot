@@ -14,13 +14,13 @@ game-day ledger: JSON, atomic tmp+rename writes). Shape::
      "byGame": {game_key: [pick_id, ...]}, # secondary index
      "log":    [...]}                      # capped audit trail
 
-Lock policy (documented in V4-MUSE-BACKTEST.md §Tracker)
-----------------------------------------------------------
+Lock policy
+-----------
 A pick is derived ONLY from records timestamped strictly before kickoff:
 
 1. the game's pre-game model snapshot in the ledger (``pre.rows`` = V3,
-   ``pre.meta.v4Rows`` = V4) — its ``recordedAt`` is the prediction time and
-   must be < kickoff;
+   ``pre.meta.v6Rows`` = V6, the standard) — its ``recordedAt`` is the
+   prediction time and must be < kickoff;
 2. a DraftKings O/U line with BOTH American prices for that player+stat:
    (a) the line/prices captured on the snapshot row itself (odds time =
    prediction time), else (b) the first banked DK capture at/after the
@@ -328,37 +328,6 @@ def _v3_pick(row: dict, price: dict) -> dict:
             "rank": p_side}
 
 
-def _v4_pick(row: dict, price: dict, cfg) -> Optional[dict]:
-    from .v4.selection import select_pick
-    v4 = row.get("v4") or {}
-    dist = v4.get("dist")
-    if not dist:
-        return None
-    pk = select_pick(dist, price["line"], price["over"], price["under"], cfg, row_flags=v4.get("flags") or [])
-    return {"side": pk.side, "playable": pk.playable, "reasons": pk.reasons,
-            "confidence": {"pWin": round(pk.p_win, 4), "pWinRaw": round(pk.p_win, 4),
-                           "ev": None if pk.ev is None else round(pk.ev, 4),
-                           "bucket": pk.confidence, "edgeZ": round(pk.edge_z, 3),
-                           "probEdge": None if pk.prob_edge is None else round(pk.prob_edge, 4)},
-            "rank": pk.ev if pk.ev is not None else -9, "pWin": pk.p_win, "ev": pk.ev}
-
-
-def _v5_pick(row: dict, price: dict, cfg, calibration=None) -> Optional[dict]:
-    from .v5.selection import select_pick_v5
-    blk = row.get("v4") or row.get("v5") or {}
-    dist = blk.get("dist")
-    if not dist:
-        return None
-    m = select_pick_v5(dist, price["line"], price["over"], price["under"], cfg,
-                       row_flags=blk.get("flags") or [], calibration=calibration, stat=row.get("stat"))
-    return {"side": m["side"], "playable": m["playable"], "reasons": m["reasons"],
-            "confidence": {"pWinRaw": m["p_win_raw"], "pWinCal": m["p_win_cal"], "evRaw": m["ev_raw"],
-                           "evCal": m["ev_cal"], "calibrationVersion": m["calibration_version"],
-                           "bucket": m["confidence"], "edgeZ": m["edge_z"], "probEdge": m["prob_edge"],
-                           "integrityReasons": m["integrity_reasons"], "statReasons": m["stat_reasons"]},
-            "rank": m["ev_cal"] if m["ev_cal"] is not None else -9,
-            "pWin": m["p_win_cal"] or 0.0, "ev": m["ev_cal"], "calibrated": m["calibrated"]}
-
 
 def _v6_pick(row: dict, price: dict) -> Optional[dict]:
     """V6 rows carry conformal quantiles; probabilities are recomputed at the
@@ -376,7 +345,7 @@ def _v6_pick(row: dict, price: dict) -> Optional[dict]:
     point = row.get("point") or {}
     sel = select(pl["over"], pl["push"], price["line"], price["over"], price["under"],
                  float(point.get("mean", row.get("projection"))), float(point.get("median", row.get("projection"))),
-                 tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method, stat=row.get("stat"))
+                 tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method)
     if sel["side"] is None:
         return None
     p_side = pl["over"] if sel["side"] == "over" else 1 - pl["over"]
@@ -406,19 +375,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
         summary["skipped"] = "prediction_after_kickoff"
         return summary
     meta = pre.get("meta") or {}
-    from .v4.config import load_config
-    try:
-        v4_cfg = load_config(meta.get("v4Config"))
-    except ValueError:
-        v4_cfg = load_config(None)
-    from .v5.config import load_config as load_v5
-    try:
-        v5_cfg = load_v5(meta.get("v5Config"))
-    except ValueError:
-        v5_cfg = load_v5(None)
-    calibration = meta.get("v5Calibration")  # embedded map used when the snapshot was published
-    sets = [("v3", pre.get("rows") or []), ("v4", meta.get("v4Rows") or []),
-            ("v5", meta.get("v5Rows") or []), ("v6", meta.get("v6Rows") or [])]
+    # V6 is the standard; V3 rows remain only for touchdown markets.
+    sets = [("v3", pre.get("rows") or []), ("v6", meta.get("v6Rows") or [])]
     integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
@@ -439,10 +397,7 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 continue  # a later capture before kickoff may still price it
             decided = None
             if price is not None:
-                decided = (_v3_pick(row, price) if version == "v3"
-                           else _v4_pick(row, price, v4_cfg) if version == "v4"
-                           else _v5_pick(row, price, v5_cfg, calibration) if version == "v5"
-                           else _v6_pick(row, price))
+                decided = _v3_pick(row, price) if version == "v3" else _v6_pick(row, price)
                 if decided is None:
                     continue
             record = {
@@ -467,12 +422,7 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 "playable": bool(decided and decided["playable"]),
                 "invalidReasons": decided["reasons"] if decided else ["missing_recorded_odds"],
                 "headline": False,
-                "config": ({"v4ConfigHash": v4_cfg.config_hash()} if version == "v4"
-                           else {"v5ConfigHash": v5_cfg.config_hash(),
-                                 "calibrationVersion": (calibration or {}).get("version"),
-                                 "calibrationTrainedThrough": (calibration or {}).get("trained_through")}
-                           if version == "v5"
-                           else {"weights": meta.get("weights") or "server tuned weights"}),
+                "config": {"weights": meta.get("weights") or "server tuned weights"},
                 "origin": origin,
                 # Annotation (auditable, not a locked field): see CUTOFF_POLICY.
                 "integrity": integrity,
@@ -491,21 +441,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
             for x in sorted(priced, key=lambda x: -x["decided"]["rank"])[:V3_HEADLINE_COUNT]:
                 x["record"]["headline"] = True
         else:
-            from .v4.selection import select_headlines
-            cands = [{"id": x["record"]["id"], "player": x["record"]["player"], "team": x["record"]["team"],
-                      "game": game_key, "stat": x["record"]["stat"], "side": x["record"]["side"],
-                      "ev": x["decided"].get("ev"), "p_win": x["decided"].get("pWin", 0),
-                      "playable": x["record"]["playable"]} for x in priced]
-            if version == "v6":
-                heads = set()  # no validated probability ranking yet (handoff §7 Phase 7 policy)
-            elif version == "v5":
-                from .v5.selection import headlines_v5
-                ids, _status = headlines_v5(cands, v5_cfg, calibrated=bool(calibration and calibration.get("method") != "identity"))
-                heads = set(ids)
-            else:
-                heads = set(select_headlines(cands, v4_cfg))
+            # No validated probability ranking yet (handoff §7 Phase 7 policy).
             for x in priced:
-                x["record"]["headline"] = x["record"]["id"] in heads
+                x["record"]["headline"] = False
         for x in version_new:
             rec = x["record"]
             data["picks"][rec["id"]] = rec

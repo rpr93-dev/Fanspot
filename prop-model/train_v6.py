@@ -16,7 +16,6 @@ configurations evaluated = 2 point models (ElasticNet, LightGBM) per stat.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import os
 import pickle
@@ -104,17 +103,7 @@ def score(model: StatModel, df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def v5_rows(stat: str, tag: str) -> pd.DataFrame | None:
-    for f in sorted(glob.glob(str(HERE / "eval_out" / f"v5_rows_{tag}_*.csv")), reverse=True):
-        d = pd.read_csv(f)
-        d = d[d["stat"] == stat]
-        if len(d):
-            col = "v5" if "v5" in d.columns and d["v5"].notna().any() else "v4"  # non-QB: V5 == V4
-            return d[["player_id", "season", "week", "actual", col]].rename(columns={col: "v5", "actual": "actual_v5"})
-    return None
-
-
-def summarize(sc: pd.DataFrame, stat: str, tag: str, sc_all: pd.DataFrame | None = None) -> dict:
+def summarize(sc: pd.DataFrame, stat: str) -> dict:
     y = sc["actual"]
     res = {"n": int(len(sc)), "v6_mean": point_metrics(y, sc["v6_mean"]), "v6_p50": point_metrics(y, sc["v6_p50"]),
            "crps": float(sc["crps"].mean()),
@@ -124,16 +113,6 @@ def summarize(sc: pd.DataFrame, stat: str, tag: str, sc_all: pd.DataFrame | None
         d = sc.dropna(subset=[b])
         res[b] = point_metrics(d["actual"], d[b])
         res[f"dmae_vs_{b}"] = paired_cluster_ci((d["v6_mean"] - d["actual"]).abs(), (d[b] - d["actual"]).abs(), d["game_id"])
-    v5 = v5_rows(stat, tag)
-    if v5 is not None:
-        j = (sc_all if sc_all is not None else sc).merge(v5, on=["player_id", "season", "week"], how="inner")
-        res["v5_identical_rows"] = {
-            "n_v5_rows": int(len(v5)), "n_matched": int(len(j)),
-            "v5": point_metrics(j["actual"], j["v5"]), "v6_mean": point_metrics(j["actual"], j["v6_mean"]),
-            "v6_p50": point_metrics(j["actual"], j["v6_p50"]),
-            "dmae_v6_minus_v5": paired_cluster_ci((j["v6_mean"] - j["actual"]).abs(), (j["v5"] - j["actual"]).abs(), j["game_id"]),
-            "dm": diebold_mariano((j["v6_mean"] - j["actual"]).abs(), (j["v5"] - j["actual"]).abs(), j["game_id"]),
-        }
     return res
 
 
@@ -157,10 +136,8 @@ def cmd_validate(cfg: V6Config) -> dict:
                                  "mae_2023_by_model": {k: v[0] for k, v in choice.items()},
                                  "n_train": mdl.meta["n_train"], "n_cal": mdl.meta["n_cal"],
                                  "conformal_d": mdl.conformal_d,
-                                 "2023": summarize(score(mdl, split(df, [2023])), stat, "2023-2024",
-                                                   score(mdl, split(dfa, [2023]))),
-                                 "2024": summarize(score(mdl, split(df, [2024])), stat, "2023-2024",
-                                                   score(mdl, split(dfa, [2024])))}
+                                 "2023": summarize(score(mdl, split(df, [2023])), stat),
+                                 "2024": summarize(score(mdl, split(df, [2024])), stat)}
         print(f"[validate] {stat}: {best} n_train={mdl.meta['n_train']}", flush=True)
     return report
 
@@ -200,10 +177,8 @@ def cmd_confirm(cfg: V6Config) -> dict:
         with open(MODELS / f"{stat}.pkl", "rb") as f:
             mdl = pickle.load(f)
         df = stat_frame(table, stat, cfg)
-        dfa = stat_frame(table, stat, cfg, all_rows=True)
-        rep["stats"][stat] = {"2025": summarize(score(mdl, split(df, [2025])), stat, "2025", score(mdl, split(dfa, [2025]))),
-                              "2026_w1_5": summarize(score(mdl, split(df, [2026], max_week=5)), stat, "2026",
-                                                     score(mdl, split(dfa, [2026], max_week=5)))}
+        rep["stats"][stat] = {"2025": summarize(score(mdl, split(df, [2025])), stat),
+                              "2026_w1_5": summarize(score(mdl, split(df, [2026], max_week=5)), stat)}
         print(f"[confirm] {stat} done", flush=True)
     return rep
 

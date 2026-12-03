@@ -24,10 +24,9 @@ TABLE_COLUMNS = [
     "p10", "p25", "p50", "p75", "p90", "pred_sd",
     "effective_sample_size", "confidence_score", "role_factor", "recent_form_factor",
     "expected_volume", "expected_volume_source", "warnings",
-    # Model versioning (2026-11, V4): "v3" rows are byte-compatible with the
-    # old schema; "v4" rows additionally carry the `v4` block (distribution,
-    # flags, market/pick when a priced line was supplied).
-    "model_version", "v4",
+    # Model versioning: "v6" rows are the standard; "v3" rows remain only for
+    # the touchdown market V6 does not model.
+    "model_version",
 ]
 
 
@@ -36,7 +35,6 @@ def projections_table(
     as_of: date | None = None,
     data_through: date | None = None,
     versions: list[str] | None = None,
-    v4_blocks: list[dict | None] | None = None,
 ) -> pd.DataFrame:
     """One row per projection with the dashboard schema.
 
@@ -83,7 +81,6 @@ def projections_table(
             # dashboard. The CSV branch stringifies it (see write_table).
             "warnings": d.get("warnings") or None,
             "model_version": (versions[i] if versions else "v3"),
-            "v4": (v4_blocks[i] if v4_blocks else None),
         })
     return pd.DataFrame(rows, columns=TABLE_COLUMNS)
 

@@ -145,3 +145,46 @@ describe('POST /api/prop-model result cache', () => {
     expect(cliArgs).toHaveLength(1)
   })
 })
+
+describe('POST /api/prop-model V6 standard', () => {
+  beforeEach(() => {
+    cliArgs.length = 0
+    warnSpy.mockClear()
+    __clearPropModelCacheForTests()
+  })
+
+  const kickoffUtc = '2026-12-06T18:00:00Z'
+  const tdTarget = { player: 'Jahmyr Gibbs', stat: 'tds', team: 'DET', opponent: 'GB' }
+
+  it('runs V6 with an as-of cutoff for a modeled stat when kickoff is known', async () => {
+    const res = await POST(post({ targets, kickoffUtc }))
+    expect(res.status).toBe(200)
+    expect(cliArgs).toHaveLength(1)
+    const args = cliArgs[0]
+    expect(args[args.indexOf('--model-version') + 1]).toBe('v6')
+    expect(args).toContain('--as-of-ts')
+    // V6 owns its features; the V3 weights flag must not leak into that run.
+    expect(args).not.toContain('--weights-json')
+    const json = await res.json()
+    expect(json.cutoffPolicy).toBe('v6-pit')
+  })
+
+  it('splits touchdowns onto the retained V3 engine in the same batch', async () => {
+    const res = await POST(post({ targets: [...targets, tdTarget], kickoffUtc }))
+    expect(res.status).toBe(200)
+    expect(cliArgs).toHaveLength(2)
+    const versions = cliArgs.map((a) => a[a.indexOf('--model-version') + 1]).sort()
+    expect(versions).toEqual(['v3', 'v6'])
+    const v3Args = cliArgs.find((a) => a[a.indexOf('--model-version') + 1] === 'v3')!
+    expect(v3Args).toContain('--weights-json')
+  })
+
+  it('falls back to V3 for the whole batch without a kickoff (V6 cannot project)', async () => {
+    const res = await POST(post({ targets }))
+    expect(res.status).toBe(200)
+    expect(cliArgs).toHaveLength(1)
+    expect(cliArgs[0][cliArgs[0].indexOf('--model-version') + 1]).toBe('v3')
+    const json = await res.json()
+    expect(json.cutoffPolicy).toBe('schedule-v2')
+  })
+})

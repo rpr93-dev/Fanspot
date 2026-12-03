@@ -11,8 +11,7 @@ import pandas as pd
 import pytest
 
 from propmodel import tracker as T
-from propmodel.v4.selection import implied_prob
-from propmodel.v5.market import devig, point_blend_mean
+from propmodel.v6.odds import devig, implied_prob
 from propmodel.v6.config import INITIAL_FEATURES, V6Config, load_config
 from propmodel.v6.features import build_table, matrix
 from propmodel.v6.models import StatModel, conformal_d, crps_quantile, eligible, line_probabilities
@@ -50,11 +49,6 @@ def test_additive_vs_shin_two_way():
     markets. Measured gap on realistic prop prices is reported, asserted < 5e-3."""
     gaps = [abs(devig(o, u, "additive")[0] - devig(o, u, "shin")[0]) for o, u in PRICES]
     assert max(gaps) < 5e-3
-
-
-def test_point_blend_endpoints_exact():
-    assert point_blend_mean(61.4, 55.5, 0.0) == 61.4
-    assert point_blend_mean(61.4, 55.5, 1.0) == 55.5
 
 
 def test_tie_returns_documented_side_and_is_stable():

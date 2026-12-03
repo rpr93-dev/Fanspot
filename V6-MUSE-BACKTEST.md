@@ -73,8 +73,9 @@ python v6_backtest_rows.py --input muse_rows.csv --output v6_scored.csv
 # M4 live/single-batch form (as-of timestamp is REQUIRED for v6):
 python -m propmodel.cli --input batch.json --model-version v6 --as-of-ts 2026-12-05T16:00:00Z --output v6.json
 
-# M1-M3  V3 / V4 / V5 on corrected data (leak-free cutoff; use the capture time):
-python -m propmodel.cli --input batch.json --as-of-ts <capture_utc> --model-version all --weights-json cache/tuned_weights_avg.json --output v345.json
+# M1  V3 on corrected data (leak-free cutoff; use the capture time). V4/V5 were
+#     deleted in the 2026-12 consolidation; V3 remains only as the touchdown fallback:
+python -m propmodel.cli --input batch.json --as-of 2025-11-08 --model-version v3 --weights-json cache/tuned_weights_avg.json --output v3.json
 ```
 
 **Baselines B1–B4.** V6 emits `baselines` (last3, last5, weighted8,

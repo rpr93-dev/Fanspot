@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from propmodel import tracker as T
-from propmodel.v4 import distributions as D
 
 KICK = datetime(2026, 11, 29, 18, 0, tzinfo=timezone.utc)
 KEY = "20261129|DET|GB"
@@ -20,7 +19,7 @@ def _iso(dt):
     return dt.isoformat()
 
 
-def _game(pre_at=KICK - timedelta(hours=20), with_prices=True, v4=True, lines=None):
+def _game(pre_at=KICK - timedelta(hours=20), with_prices=True, v6=True, lines=None):
     row = {"player": "Jared Goff", "stat": "passing_yards", "team": "DET", "projection": 262.0,
            "pred_sd": 60.0, "confidence": "medium"}
     row2 = {"player": "Jahmyr Gibbs", "stat": "rushing_yards", "team": "DET", "projection": 70.0,
@@ -29,15 +28,19 @@ def _game(pre_at=KICK - timedelta(hours=20), with_prices=True, v4=True, lines=No
     if with_prices:
         row.update({"line": 245.5, "over": -115, "under": -105, "book": "DraftKings"})
         row2.update({"line": 74.5, "over": -110, "under": -110, "book": "DraftKings"})
-    v4rows = []
-    if v4:
-        v4rows = [
-            {**row, "projection": 255.0, "v4": {"dist": D.gamma_from_moments(255, 70), "flags": []}},
-            {**row2, "projection": 66.0, "v4": {"dist": D.gamma_from_moments(66, 28), "flags": []}},
-        ]
+    v6rows = []
+    if v6:
+        def qrow(base, mean, median, sd):
+            return {**base, "projection": median, "point": {"mean": mean, "median": median},
+                    "quantiles": {k: round(v, 3) for k, v in {
+                        "0.05": mean - 1.645 * sd, "0.10": mean - 1.282 * sd,
+                        "0.25": mean - 0.674 * sd, "0.50": median,
+                        "0.75": mean + 0.674 * sd, "0.90": mean + 1.282 * sd,
+                        "0.95": mean + 1.645 * sd}.items()}}
+        v6rows = [qrow(row, 258.0, 255.0, 62.0), qrow(row2, 68.0, 66.0, 26.0)]
     return {
         "eventDate": "20261129", "team": "DET", "opponent": "GB", "kickoff": _iso(KICK),
-        "pre": {"recordedAt": _iso(pre_at), "rows": [row, row2, row3], "meta": {"v4Rows": v4rows}},
+        "pre": {"recordedAt": _iso(pre_at), "rows": [row, row2, row3], "meta": {"v6Rows": v6rows}},
         "live": [], "lines": lines or [], "finalLines": None,
     }
 
@@ -74,7 +77,7 @@ def test_lock_creates_versioned_picks_and_skips_untracked_stats():
     s = T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
     picks = list(data["picks"].values())
     assert s["created"] == 4  # 2 tracked rows x 2 versions; the anytime-TD row is excluded
-    assert {p["modelVersion"] for p in picks} == {"v3", "v4"}
+    assert {p["modelVersion"] for p in picks} == {"v3", "v6"}
     assert all(p["stat"] in T.TRACKED_STATS for p in picks)
     goff3 = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert goff3["side"] == "over" and goff3["odds"] == -115 and goff3["oddsSource"] == "snapshot_row"
@@ -113,7 +116,7 @@ def test_unpriced_rows_wait_pre_kickoff_then_use_pre_kickoff_capture_only():
         {"recordedAt": _iso(KICK + timedelta(minutes=30)), "lines": [  # in-play: must be ignored
             {"player": "Jared Goff", "stat": "pass_yds", "line": 180.5, "over": -110, "under": -110, "book": "draftkings"}]},
     ]
-    g = _game(with_prices=False, v4=False, lines=snaps)
+    g = _game(with_prices=False, v6=False, lines=snaps)
     data = _empty()
     T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
     p = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
@@ -124,7 +127,7 @@ def test_unpriced_rows_wait_pre_kickoff_then_use_pre_kickoff_capture_only():
 
 def test_backfill_records_unpriced_prediction_as_excluded_never_invents_odds():
     data = _empty()
-    T.lock_game(data, KEY, _game(with_prices=False, v4=False), now=KICK + timedelta(days=3), origin="backfill")
+    T.lock_game(data, KEY, _game(with_prices=False, v6=False), now=KICK + timedelta(days=3), origin="backfill")
     p = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert p["excluded"] == "missing_recorded_odds" and p["odds"] is None and p["side"] is None
     assert p["origin"] == "backfill"
@@ -135,17 +138,17 @@ def test_ambiguous_capture_with_two_lines_is_not_used():
         {"player": "Jared Goff", "stat": "passing_yards", "line": 250.5, "over": -110, "under": -110, "book": "DraftKings"},
         {"player": "Jared Goff", "stat": "passing_yards", "line": 270.5, "over": 140, "under": -180, "book": "DraftKings"}]}]
     data = _empty()
-    T.lock_game(data, KEY, _game(with_prices=False, v4=False, lines=snaps), now=KICK - timedelta(hours=1))
+    T.lock_game(data, KEY, _game(with_prices=False, v6=False, lines=snaps), now=KICK - timedelta(hours=1))
     assert T.pick_id("v3", KEY, "Jared Goff", "passing_yards") not in data["picks"]
 
 
-def test_v3_headline_top3_and_v4_headline_may_be_empty():
+def test_v3_headline_top3_and_v6_headline_may_be_empty():
     data = _empty()
     T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
     v3 = [p for p in data["picks"].values() if p["modelVersion"] == "v3"]
     assert sum(p["headline"] for p in v3) == min(3, len(v3))
-    v4 = [p for p in data["picks"].values() if p["modelVersion"] == "v4"]
-    assert all(isinstance(p["headline"], bool) for p in v4)
+    v6 = [p for p in data["picks"].values() if p["modelVersion"] == "v6"]
+    assert all(isinstance(p["headline"], bool) for p in v6)
 
 
 # ── settle ──────────────────────────────────────────────────────────────────
@@ -229,8 +232,8 @@ def test_settlement_never_touches_locked_fields():
 def test_versions_are_independent_records():
     data, _ = _locked()
     a = T.pick_id("v3", KEY, "Jared Goff", "passing_yards")
-    b = T.pick_id("v4", KEY, "Jared Goff", "passing_yards")
-    assert a != b and data["picks"][a]["modelVersion"] == "v3" and data["picks"][b]["modelVersion"] == "v4"
+    b = T.pick_id("v6", KEY, "Jared Goff", "passing_yards")
+    assert a != b and data["picks"][a]["modelVersion"] == "v3" and data["picks"][b]["modelVersion"] == "v6"
 
 
 def test_run_lock_and_settle_file_roundtrip(tmp_path: Path):
@@ -297,10 +300,10 @@ def test_active_player_with_no_stat_line_settles_as_zero_only_with_snaps():
     assert data2["picks"][gibbs]["status"] == "awaiting_verification"   # no offensive snaps: unverified, not zero
 
 
-def test_v5_rows_are_tracked_as_their_own_version():
+def test_v6_rows_are_tracked_as_their_own_version():
     g = _game()
-    g["pre"]["meta"]["v5Rows"] = [{**g["pre"]["meta"]["v4Rows"][0]}]
+    g["pre"]["meta"]["v6Rows"] = [g["pre"]["meta"]["v6Rows"][0]]
     data = _empty()
     T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
-    assert T.pick_id("v5", KEY, "Jared Goff", "passing_yards") in data["picks"]
-    assert sum(p["modelVersion"] == "v5" for p in data["picks"].values()) == 1
+    assert T.pick_id("v6", KEY, "Jared Goff", "passing_yards") in data["picks"]
+    assert sum(p["modelVersion"] == "v6" for p in data["picks"].values()) == 1
