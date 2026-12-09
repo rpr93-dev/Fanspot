@@ -19,8 +19,6 @@ import json
 import sys
 import urllib.request
 
-MARKETS = ("passing_yards", "tds")
-
 SCOREBOARD_SPORTS = {
     "NBA": "basketball/nba",
     "NHL": "hockey/nhl",
@@ -151,18 +149,21 @@ def main() -> int:
             continue
         try:
             sc = post(
-                args.base, "/api/scraper",
+                args.base, "/api/dk-props",
                 {"team": g["away"], "opponent": g["home"],
                  "gameDate": g["date"], "sport": g["sport"].lower(),
                  "gameTime": g.get("kickoff")},
                 timeout=180,
             )
-            res = (sc.get("results") or {}).get("results") or {}
-            books = {b: (d or {}).get("count", 0) for b, d in res.items()}
-            print(f"[warm] scrape {tag}: {books}", flush=True)
+            res = sc.get("results") or {}
+            books = {
+                book: len((data or {}).get("props") or [])
+                for book, data in res.items()
+            }
+            print(f"[warm] DK lines {tag}: {books}", flush=True)
             ok += 1
         except Exception as e:
-            print(f"[warm] scrape {tag} FAILED: {e}", flush=True)
+            print(f"[warm] DK lines {tag} FAILED: {e}", flush=True)
             fail += 1
     print(f"[warm] done: {ok} scraped, {fail} failed", flush=True)
     return 0 if fail == 0 else 2
