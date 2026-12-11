@@ -335,14 +335,17 @@ def _v6_pick(row: dict, price: dict) -> Optional[dict]:
     from .v6.config import V6Config
     from .v6.models import line_probabilities
     from .v6.selection import select
-    qd = row.get("quantiles") or {}
+    # API/pre-snapshot rows carry the V6 payload under ``v6``; the older
+    # tracker fixtures put quantiles at the top level. Accept both shapes.
+    v6 = row.get("v6") or {}
+    qd = row.get("quantiles") or v6.get("quantiles") or {}
     if not qd:
         return None
     cfg = V6Config()
     taus = sorted(float(k) for k in qd)
     qv = [float(qd[f"{t:.2f}"]) if f"{t:.2f}" in qd else float(qd[str(t)]) for t in taus]
     pl = line_probabilities(qv, taus, price["line"])
-    point = row.get("point") or {}
+    point = row.get("point") or v6.get("point") or {}
     sel = select(pl["over"], pl["push"], price["line"], price["over"], price["under"],
                  float(point.get("mean", row.get("projection"))), float(point.get("median", row.get("projection"))),
                  tie_side=cfg.ev_tie_side, devig_method=cfg.devig_method)
@@ -375,8 +378,14 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
         summary["skipped"] = "prediction_after_kickoff"
         return summary
     meta = pre.get("meta") or {}
-    # V6 is the standard; V3 rows remain only for touchdown markets.
-    sets = [("v3", pre.get("rows") or []), ("v6", meta.get("v6Rows") or [])]
+    # V6 is the standard; V3 rows remain only for touchdown markets. The full
+    # model table (pre.rows) includes V6 rows too, so filter those out of the
+    # V3 set. Snapshots from before the model_version stamp have no V6 rows and
+    # stay entirely V3.
+    all_rows = pre.get("rows") or []
+    v3_rows = [r for r in all_rows if r.get("model_version") != "v6"]
+    v6_rows = meta.get("v6Rows") or [r for r in all_rows if r.get("model_version") == "v6"]
+    sets = [("v3", v3_rows), ("v6", v6_rows)]
     integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []

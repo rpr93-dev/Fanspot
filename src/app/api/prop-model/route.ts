@@ -188,7 +188,12 @@ function mapV6Row(r: any): Record<string, unknown> {
   }
 }
 
-/** Map a V3 CLI row (touchdowns only under the V6 standard). */
+/** Stable key for matching a target to its projected row. */
+function projectionKey(r: any): string {
+  return `${r?.player ?? ''}|${r?.stat ?? ''}`
+}
+
+/** Map a V3 CLI row (touchdowns, plus the per-row fallback for refused V6 rows). */
 function mapV3Row(r: any): Record<string, unknown> {
   return {
     player: r.player,
@@ -339,7 +344,9 @@ export async function POST(request: Request) {
 
   const runOnce = async (): Promise<{ projections: any[] }> => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'propmodel-'))
-    const projections: any[] = []
+    const v6Mapped: Record<string, unknown>[] = []
+    const v6RefusedTargets: any[] = []
+    const v6RefusedReasons = new Map<string, string>()
     try {
       if (v6Targets.length) {
         try {
@@ -356,19 +363,35 @@ export async function POST(request: Request) {
             '--as-of-ts', asOfTs,
           ])
           const out = JSON.parse(await fs.readFile(outPath, 'utf-8'))
-          for (const r of Array.isArray(out) ? out : []) projections.push(mapV6Row(r))
+          for (const r of Array.isArray(out) ? out : []) {
+            const mapped = mapV6Row(r)
+            v6Mapped.push(mapped)
+            if (mapped.projection == null) {
+              const t = v6Targets.find((x: any) => x.player === r.player && x.stat === r.stat)
+              if (t) v6RefusedTargets.push(t)
+              v6RefusedReasons.set(projectionKey(mapped), String(mapped.refused_reason ?? 'V6 refused'))
+            }
+          }
         } catch (err: any) {
           // A V6 environment problem (missing nflreadpy, no frozen models, an
           // unreadable source) must not blank the whole prop board: re-run
           // those targets on V3, labelled v3, and say why in the response.
           const detail = (err?.stderr || err?.message || String(err)).toString().trim()
           v6Fallback = detail.slice(-300) || 'V6 run failed'
+          v6Mapped.length = 0
+          v6RefusedTargets.length = 0
+          v6RefusedReasons.clear()
           console.error('[prop-model] V6 run failed; falling back to V3:', detail.slice(-2000))
         }
       }
 
       // V6 targets join the V3 run when V6 failed, so the panel still renders.
-      const v3Run = v6Fallback ? v3Targets.concat(v6Targets) : v3Targets
+      // A per-row V6 refusal (thin history, name miss, missing source) also
+      // gets one V3 attempt: V3 can project from an ESPN/position prior, so a
+      // posted line never has to render as "n/a" while a usable model exists.
+      const v3Run = v6Fallback ? v3Targets.concat(v6Targets) : v3Targets.concat(v6RefusedTargets)
+      const v3FallbackKeys = new Set(v6RefusedTargets.map((t: any) => projectionKey(t)))
+      const v3Rows: Record<string, unknown>[] = []
       if (v3Run.length) {
         const batchPath = path.join(tmp, 'v3-batch.json')
         const outPath = path.join(tmp, 'v3-out.json')
@@ -404,9 +427,32 @@ export async function POST(request: Request) {
         }
         await runModelCli(args)
         const out = JSON.parse(await fs.readFile(outPath, 'utf-8'))
-        for (const r of Array.isArray(out) ? out : []) projections.push(mapV3Row(r))
+        for (const r of Array.isArray(out) ? out : []) {
+          const row = mapV3Row(r)
+          const key = projectionKey(row)
+          if (v3FallbackKeys.has(key) && row.projection == null) {
+            // V3 could not project this either: keep the V6 refusal row (it
+            // carries the more specific reason) instead of adding a duplicate.
+            continue
+          }
+          if (v3FallbackKeys.has(key)) {
+            row.fallback_from = 'v6'
+            row.v6_refused_reason = v6RefusedReasons.get(key) ?? null
+            if (!row.note) row.note = 'V6 refused this market; projected with the V3 fallback.'
+          }
+          v3Rows.push(row)
+        }
       }
-      return { projections }
+
+      // Drop a refused V6 row only when V3 actually produced a number for the
+      // same market; otherwise the V6 refusal remains as the visible row.
+      const v3Filled = new Set(
+        v3Rows.filter((r) => r.projection != null).map((r) => projectionKey(r)),
+      )
+      const keptV6 = v6Fallback
+        ? []
+        : v6Mapped.filter((r) => !(r.projection == null && v3Filled.has(projectionKey(r))))
+      return { projections: keptV6.concat(v3Rows) }
     } finally {
       fs.rm(tmp, { recursive: true, force: true }).catch(() => {})
     }

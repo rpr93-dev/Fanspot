@@ -7,6 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
  */
 
 const cliArgs: string[][] = []
+/** Per-test CLI output files, keyed by the route's out-file suffix. */
+let cliOutputs = { v6: '[]', v3: '[]' }
 const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
 vi.mock('@/lib/propModel', () => ({
@@ -30,7 +32,11 @@ vi.mock('fs/promises', () => ({
     access: async () => {},
     mkdtemp: async () => '/tmp/propmodel-test',
     writeFile: async () => {},
-    readFile: async () => '[]',
+    readFile: async (p: string) => {
+      if (String(p).endsWith('v6-out.json')) return cliOutputs.v6
+      if (String(p).endsWith('v3-out.json')) return cliOutputs.v3
+      return '[]'
+    },
     rm: async () => {},
   },
 }))
@@ -186,5 +192,63 @@ describe('POST /api/prop-model V6 standard', () => {
     expect(cliArgs[0][cliArgs[0].indexOf('--model-version') + 1]).toBe('v3')
     const json = await res.json()
     expect(json.cutoffPolicy).toBe('schedule-v2')
+  })
+})
+
+describe('POST /api/prop-model per-row V3 fallback', () => {
+  beforeEach(() => {
+    cliArgs.length = 0
+    warnSpy.mockClear()
+    __clearPropModelCacheForTests()
+    cliOutputs = { v6: '[]', v3: '[]' }
+  })
+
+  const kickoffUtc = '2026-12-20T21:05:00Z'
+  const thinTarget = { player: 'Carson Beck', stat: 'passing_yards', team: 'ARI', opponent: 'NYJ' }
+
+  it('replaces a refused V6 row with the V3 projection', async () => {
+    cliOutputs.v6 = JSON.stringify([{
+      player: 'Carson Beck', stat: 'passing_yards', team: 'ARI', opponent: 'NYJ',
+      point: null, quantiles: {}, refused_reason: 'INSUFFICIENT_HISTORY: < 3 prior games',
+    }])
+    cliOutputs.v3 = JSON.stringify([{
+      player: 'Carson Beck', stat: 'passing_yards', my_projection: 147.9,
+      baseline: 150, low: 100, high: 200, confidence: 'low', n_games: 2,
+      opponent_factor: 1, script_factor: 1, refused_reason: null,
+      model_version: 'v3',
+    }])
+
+    const res = await POST(post({ targets: [thinTarget], kickoffUtc }))
+    expect(res.status).toBe(200)
+    expect(cliArgs).toHaveLength(2)
+
+    const json = await res.json()
+    expect(json.projections).toHaveLength(1)
+    expect(json.projections[0]).toMatchObject({
+      player: 'Carson Beck',
+      stat: 'passing_yards',
+      projection: 147.9,
+      model_version: 'v3',
+      fallback_from: 'v6',
+    })
+    expect(json.projections[0].v6_refused_reason).toContain('INSUFFICIENT_HISTORY')
+  })
+
+  it('keeps the V6 refusal (no duplicate row) when V3 also cannot project', async () => {
+    cliOutputs.v6 = JSON.stringify([{
+      player: 'Carson Beck', stat: 'passing_yards', team: 'ARI', opponent: 'NYJ',
+      point: null, quantiles: {}, refused_reason: 'INSUFFICIENT_HISTORY: < 3 prior games',
+    }])
+    cliOutputs.v3 = JSON.stringify([{
+      player: 'Carson Beck', stat: 'passing_yards', my_projection: null,
+      refused_reason: 'INSUFFICIENT_HISTORY', model_version: 'v3',
+    }])
+
+    const res = await POST(post({ targets: [thinTarget], kickoffUtc }))
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.projections).toHaveLength(1)
+    expect(json.projections[0].projection).toBeNull()
+    expect(json.projections[0].refused_reason).toContain('INSUFFICIENT_HISTORY')
   })
 })

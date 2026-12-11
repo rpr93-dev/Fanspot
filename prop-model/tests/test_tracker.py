@@ -84,6 +84,34 @@ def test_lock_creates_versioned_picks_and_skips_untracked_stats():
     assert goff3["predictionAt"] < goff3["kickoff"]
 
 
+def test_lock_uses_nested_v6_payload_and_does_not_label_v6_rows_v3():
+    """The API writes V6 rows into both pre.rows and meta.v6Rows. The tracker
+    must keep them on the V6 set (and read the nested v6.quantiles payload),
+    not create duplicate picks labelled v3."""
+    data = _empty()
+    g = _game()
+    # Full model-table shape: V6 rows carry model_version and a nested v6 blob.
+    for row in g["pre"]["rows"][:2]:
+        row["model_version"] = "v6"
+        row["v6"] = {"quantiles": {
+            "0.05": row["projection"] - 100, "0.10": row["projection"] - 80,
+            "0.25": row["projection"] - 40, "0.50": row["projection"],
+            "0.75": row["projection"] + 40, "0.90": row["projection"] + 80,
+            "0.95": row["projection"] + 100,
+        }}
+    g["pre"]["meta"]["v6Rows"] = [
+        {**r, "v6": {"quantiles": r.pop("quantiles")}}
+        for r in g["pre"]["meta"]["v6Rows"]
+    ]
+
+    s = T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
+    picks = list(data["picks"].values())
+    assert s["created"] == 2
+    assert {p["modelVersion"] for p in picks} == {"v6"}
+    assert T.pick_id("v3", KEY, "Jared Goff", "passing_yards") not in data["picks"]
+    assert T.pick_id("v6", KEY, "Jared Goff", "passing_yards") in data["picks"]
+
+
 def test_lock_is_idempotent_and_never_rewrites():
     data = _empty()
     T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
