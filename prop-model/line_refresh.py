@@ -323,10 +323,13 @@ def main() -> int:
     # Postponed / canceled NFL games: settle with the game status (canceled =>
     # void; postponed => awaiting verification, never auto-voided).
     for g in voided:
+        if g["sport"] not in ("NFL", "NBA"):
+            continue  # no simulated tracker for NHL/MLB
         try:
             t1, t2 = ledger_pair(g)
             post(args.base, "/api/prop-tracker", {"action": "settle", "team": t1, "opponent": t2,
-                 "eventDate": g["date"], "gameStatus": g["status"]}, timeout=120)
+                 "sport": g["sport"].lower(),
+                 "eventDate": g["date"], "gameStatus": g["status"]}, timeout=180)
             print(f"[tracker] {g['status']} {g['away']}@{g['home']} {g['date']}", flush=True)
         except Exception as e:
             print(f"[tracker] status settle FAILED: {e}", flush=True)

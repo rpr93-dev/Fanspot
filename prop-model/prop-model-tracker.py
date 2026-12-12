@@ -142,7 +142,10 @@ def nba_main(args) -> int:
             if args.command == "backfill":
                 out["settle"] = N.run_settle(None, tracker_file=tracker, **kw)["results"]
         elif args.command == "settle":
-            out = N.run_settle(args.game, tracker_file=tracker, **kw)
+            status = json.loads(Path(args.game_status_json).read_text()) if args.game_status_json else None
+            if args.game_status and args.game and len(args.game) == 1:
+                status = {args.game[0]: args.game_status}
+            out = N.run_settle(args.game, tracker_file=tracker, game_status=status, **kw)
         elif args.command == "summary":
             data = N.read_tracker(tracker)
             out = {"ok": True, **{v: N.summary(data, v) for v in N.VERSIONS}}

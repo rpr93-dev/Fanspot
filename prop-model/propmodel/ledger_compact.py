@@ -81,4 +81,7 @@ def odds_times(nfl_tracker: dict, nba_tracker: dict) -> dict[str, set[str]]:
     for key, g in (nba_tracker.get("games") or {}).items():
         if g.get("oddsAt"):
             out.setdefault(key, set()).add(g["oddsAt"])
+    for p in (nba_tracker.get("picks") or {}).values():
+        if p.get("oa"):
+            out.setdefault(p["g"], set()).add(p["oa"])
     return out

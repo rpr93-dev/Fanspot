@@ -92,7 +92,7 @@ def expand_pick(data: dict, pid: str) -> dict:
         "week": None, "weekStart": week_start(k) if k else None, "gameKey": p["g"], "teams": g.get("teams"),
         "kickoff": g.get("kickoff"), "player": p["player"], "playerId": p.get("pid"), "team": p.get("team"),
         "stat": p["stat"], "projection": p["proj"], "side": p["side"], "line": p["line"], "odds": p["odds"],
-        "book": "DraftKings", "predictionAt": g.get("predictionAt"), "oddsAt": g.get("oddsAt"),
+        "book": "DraftKings", "predictionAt": p.get("pa") or g.get("predictionAt"), "oddsAt": p.get("oa") or g.get("oddsAt"),
         "lockedAt": g.get("lockedAt"), "stake": DEFAULT_STAKE,
         "confidence": {"pWin": p.get("pw"), "ev": p.get("ev")},
         "playable": not p.get("bad"), "invalidReasons": p.get("bad") or [], "headline": False,
@@ -167,13 +167,16 @@ def _nb_cdf(k: int, mean: float, phi: float) -> float:
 
 
 def line_probs(mean: float, sd: Optional[float], line: float) -> tuple[float, float]:
-    """(P(over), P(push)) under the model's negative binomial (var = sd^2)."""
+    """(P(over | no push), P(push)) under the model's negative binomial
+    (var = sd^2). Conditional on no push, like V6's ``line_probabilities``,
+    because ``_ev`` multiplies by (1 - push)."""
     phi = (sd * sd) / mean if sd and mean > 0 else 1.0
     if float(line).is_integer():
         k = int(line)
         below = _nb_cdf(k - 1, mean, phi)
-        at = _nb_cdf(k, mean, phi) - below
-        return max(0.0, 1.0 - below - at), max(0.0, at)
+        at = max(0.0, _nb_cdf(k, mean, phi) - below)
+        over = max(0.0, 1.0 - below - at)
+        return (over / (1.0 - at) if at < 1.0 else 0.5), at
     return max(0.0, 1.0 - _nb_cdf(int(math.floor(line)), mean, phi)), 0.0
 
 
@@ -343,6 +346,11 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
             }
             if not sel["playable"]:
                 rec["bad"] = sel["reasons"]
+            g0 = data["games"].get(game_key)
+            if g0 is not None and g0.get("oddsAt") != odds_at.isoformat(timespec="seconds"):
+                # added by a later lock: keep this pick's own capture/prediction time
+                rec["oa"] = odds_at.isoformat(timespec="seconds")
+                rec["pa"] = predicted_at.isoformat(timespec="seconds")
             data["picks"][pid] = rec
             data["byGame"].setdefault(game_key, []).append(pid)
             created.append(pid)
@@ -373,15 +381,28 @@ def box_for_game(frame, kickoff: datetime, teams: Iterable[str]):
     return g
 
 
-def settle_pick(pick: dict, box, kickoff: Optional[datetime], now: datetime) -> bool:
+def settle_pick(pick: dict, box, kickoff: Optional[datetime], now: datetime,
+                game_status: Optional[str] = None) -> bool:
     """Settle one compact pick in place (``status``/``actual``/``set``)."""
     before = json.dumps([pick.get("status"), pick.get("actual"), pick.get("set")], sort_keys=True)
     if (pick.get("set") or {}).get("src") == "manual":
         return False
     status, actual, st = STATUS_PENDING, None, None
-    if box is not None:
+    gs = (game_status or "").lower()
+    if gs in ("canceled", "cancelled"):
+        status, st = STATUS_VOID, {"src": "game_status", "note": "game canceled"}
+    elif gs == "postponed":
+        status, st = STATUS_AWAITING, {"src": "game_status", "note": "game postponed — verify DraftKings rules"}
+    elif box is not None:
         rows = box[box["player_id"].astype(str) == str(pick.get("pid"))]
-        if rows.empty or bool(rows.iloc[0]["dnp"]) or not (float(rows.iloc[0]["minutes"] or 0) > 0):
+        mins = _num(rows.iloc[0]["minutes"]) if not rows.empty else None
+        played_stats = not rows.empty and any(_num(rows.iloc[0][c]) for c in STAT_COL.values())
+        if rows.empty:
+            # Not in the box score at all: participation unverified (NFL contract) —
+            # never auto-voided, never counted. Resolve manually if needed.
+            status, st = STATUS_AWAITING, {"src": "espn_box_score",
+                                           "note": "player not in the box score — participation unverified"}
+        elif bool(rows.iloc[0]["dnp"]) or not ((mins or 0) > 0 or (mins is None and played_stats)):
             status, st = STATUS_VOID, {"src": "espn_box_score", "note": "did not play — DraftKings voids the prop"}
         else:
             val = _num(rows.iloc[0][STAT_COL[pick["stat"]]])
@@ -404,7 +425,8 @@ def settle_pick(pick: dict, box, kickoff: Optional[datetime], now: datetime) -> 
     return before != json.dumps([pick.get("status"), pick.get("actual"), pick.get("set")], sort_keys=True)
 
 
-def settle_game(data: dict, game_key: str, frame, now: Optional[datetime] = None) -> dict:
+def settle_game(data: dict, game_key: str, frame, now: Optional[datetime] = None,
+                game_status: Optional[str] = None) -> dict:
     now = now or datetime.now(timezone.utc)
     ids = data["byGame"].get(game_key, [])
     changed = 0
@@ -414,9 +436,9 @@ def settle_game(data: dict, game_key: str, frame, now: Optional[datetime] = None
         box = box_for_game(frame, kick, g.get("teams") or []) if kick else None
         for pid in ids:
             p = data["picks"].get(pid)
-            if not p or (box is None and p["status"] not in (STATUS_PENDING, STATUS_AWAITING)):
+            if not p or (box is None and not game_status and p["status"] not in (STATUS_PENDING, STATUS_AWAITING)):
                 continue  # a settled pick is only ever re-checked against a box score
-            if settle_pick(p, box, kick, now):
+            if settle_pick(p, box, kick, now, game_status=game_status):
                 changed += 1
     if changed:
         _log(data, "settle", gameKey=game_key, changed=changed)
@@ -477,7 +499,7 @@ def run_lock(game_keys: Optional[list[str]] = None, origin: str = "live", ledger
 
 
 def run_settle(game_keys: Optional[list[str]] = None, tracker_file=None, cache_dir: Optional[Path] = None,
-               now: Optional[datetime] = None, fetch: bool = True) -> dict:
+               now: Optional[datetime] = None, fetch: bool = True, game_status: Optional[dict] = None) -> dict:
     tpath = tracker_path(tracker_file)
     data = read_tracker(tpath)
     keys = game_keys or sorted(k for k, ids in data["byGame"].items()
@@ -489,7 +511,7 @@ def run_settle(game_keys: Optional[list[str]] = None, tracker_file=None, cache_d
     frame = load_frame(cache_dir or Path(__file__).resolve().parents[2] / "cache", _seasons_for(keys), fetch=fetch)
     with _FileLock(tpath):
         data = read_tracker(tpath)
-        results = [settle_game(data, k, frame, now=now) for k in keys]
+        results = [settle_game(data, k, frame, now=now, game_status=(game_status or {}).get(k)) for k in keys]
         if any(r["changed"] for r in results):
             write_tracker(data, tpath)
     return {"ok": True, "results": results}

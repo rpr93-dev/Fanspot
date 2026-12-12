@@ -92,4 +92,33 @@ def test_store_is_gzip_and_roundtrips(tmp_path):
 def test_line_probs_push_aware_on_integer_lines():
     over, push = N.line_probs(10.0, 3.5, 10.0)
     over_h, push_h = N.line_probs(10.0, 3.5, 10.5)
-    assert push > 0 and push_h == 0 and abs(over - over_h) < 1e-9
+    assert push > 0 and push_h == 0 and abs(over - over_h / (1 - push)) < 1e-9
+
+
+def test_integer_line_probability_is_conditional_on_no_push():
+    over, push = N.line_probs(20.0, 4.5, 20.0)
+    assert 0 < push < 1
+    under = 1 - over  # conditional complement
+    # conditional probabilities: the no-push mass splits exactly into over/under
+    assert abs(over + under - 1) < 1e-12 and 0.45 < over < 0.56
+
+
+def test_absent_player_awaits_and_nan_minutes_with_stats_settles():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    frame = _frame()
+    N.lock_game(data, KEY, _game(), frame, origin="backfill", now=KICK + timedelta(days=1))
+    f2 = frame.copy()
+    tgt = (f2.game_id == "gT") & (f2.player_id == "BOS0")
+    f2.loc[tgt, "minutes"] = float("nan")          # MIN missing but stats present => played
+    f2 = f2[~((f2.game_id == "gT") & (f2.player_id == "NYK0"))]  # NYK0 absent from the box
+    N.settle_game(data, KEY, f2, now=KICK + timedelta(hours=6))
+    by = {(p["player"], p["v"]): p for p in data["picks"].values()}
+    assert by[("BOS Player0", "nba-v1")]["status"] in ("won", "lost")
+    assert by[("NYK Player0", "nba-v1")]["status"] == "awaiting_verification"
+
+
+def test_canceled_game_voids():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK + timedelta(days=1))
+    N.settle_game(data, KEY, None, now=KICK + timedelta(hours=6), game_status="canceled")
+    assert {p["status"] for p in data["picks"].values()} == {"void"}
