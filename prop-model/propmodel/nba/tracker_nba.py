@@ -292,6 +292,11 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
                  if now - ts <= LIVE_PRICE_MAX_AGE]
         predicted_at = now
     else:
+        # Backfill replays finished history only: an upcoming game must be
+        # locked live (fresh price near tip), never from an old capture.
+        if now < kickoff:
+            summary["skipped"] = "not_started"
+            return summary
         snaps = _snapshots_before(game, kickoff)
         predicted_at = snaps[-1][0] if snaps else None
     if not snaps:

@@ -61,6 +61,12 @@ def test_backfill_locks_both_versions_from_last_pre_tip_capture_only():
     assert again["created"] == 0 and again["existing"] == 4
 
 
+def test_backfill_refuses_upcoming_game():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    s = N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK - timedelta(hours=1))
+    assert s["skipped"] == "not_started" and not data["picks"]
+
+
 def test_live_lock_refused_after_tip():
     data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
     s = N.lock_game(data, KEY, _game(), _frame(), origin="live", now=KICK + timedelta(minutes=1))
