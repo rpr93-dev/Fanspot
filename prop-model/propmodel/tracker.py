@@ -359,6 +359,29 @@ def _v6_pick(row: dict, price: dict) -> Optional[dict]:
             "rank": sel["ev"] if sel["ev"] is not None else -9, "pWin": p_side, "ev": sel["ev"]}
 
 
+def _v7_pick(row: dict, price: dict) -> Optional[dict]:
+    """V7: V6's quantiles -> push-aware P(over) at the LOCKED line, then the
+    frozen market-anchored calibration + EV gate (propmodel/v7.py)."""
+    from .v6.models import line_probabilities
+    from . import v7
+    v6 = row.get("v6") or {}
+    qd = row.get("quantiles") or v6.get("quantiles") or {}
+    if not qd:
+        return None
+    taus = sorted(float(k) for k in qd)
+    qv = [float(qd[f"{t:.2f}"]) if f"{t:.2f}" in qd else float(qd[str(t)]) for t in taus]
+    pl = line_probabilities(qv, taus, price["line"])
+    sel = v7.select(pl["over"], pl["push"], price["over"], price["under"])
+    if sel is None:
+        return None
+    p_side = sel["p_cal_over"] if sel["side"] == "over" else 1 - sel["p_cal_over"]
+    return {"side": sel["side"], "playable": sel["playable"], "reasons": sel["reasons"],
+            "confidence": {"pWinCal": round(p_side, 4), "ev": round(sel["ev"], 4),
+                           "pModelOver": round(sel["p_model_over"], 4),
+                           "pMarketOver": round(sel["p_market_over"], 4), "calibration": v7.CAL_VERSION},
+            "rank": sel["ev"], "pWin": p_side, "ev": sel["ev"]}
+
+
 def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = None,
               week: Optional[int] = None, event_id: Optional[str] = None,
               origin: str = "live", stake: float = DEFAULT_STAKE) -> dict:
@@ -385,7 +408,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     all_rows = pre.get("rows") or []
     v3_rows = [r for r in all_rows if r.get("model_version") != "v6"]
     v6_rows = meta.get("v6Rows") or [r for r in all_rows if r.get("model_version") == "v6"]
-    sets = [("v3", v3_rows), ("v6", v6_rows)]
+    # V7 re-selects the same V6 rows (same quantiles, same locked price).
+    sets = [("v3", v3_rows), ("v6", v6_rows), ("v7", v6_rows)]
     integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
@@ -406,9 +430,13 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 continue  # a later capture before kickoff may still price it
             decided = None
             if price is not None:
-                decided = _v3_pick(row, price) if version == "v3" else _v6_pick(row, price)
+                decided = (_v3_pick(row, price) if version == "v3" else
+                           _v7_pick(row, price) if version == "v7" else _v6_pick(row, price))
                 if decided is None:
                     continue
+            pick_integrity = integrity
+            if version == "v7" and integrity == INTEGRITY_VERIFIED and kickoff <= _v7_fit_end():
+                pick_integrity = _v7_in_sample()
             record = {
                 "id": pid, "modelVersion": version, "sport": "NFL",
                 "season": nfl_season(kickoff), "week": week, "weekStart": week_start(kickoff),
@@ -434,11 +462,13 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 "config": {"weights": meta.get("weights") or "server tuned weights"},
                 "origin": origin,
                 # Annotation (auditable, not a locked field): see CUTOFF_POLICY.
-                "integrity": integrity,
-                "annotations": [] if integrity == INTEGRITY_VERIFIED else [{
-                    "at": now.isoformat(timespec="seconds"), "field": "integrity", "to": integrity,
-                    "reason": "pre-game snapshot predates the leakage-safe cutoff policy "
-                              f"({CUTOFF_POLICY}); its projection may include target-week stats"}],
+                "integrity": pick_integrity,
+                "annotations": [] if pick_integrity == INTEGRITY_VERIFIED else [{
+                    "at": now.isoformat(timespec="seconds"), "field": "integrity", "to": pick_integrity,
+                    "reason": ("game is inside the V7 calibration fit window (in-sample)"
+                               if pick_integrity != integrity else
+                               "pre-game snapshot predates the leakage-safe cutoff policy "
+                               f"({CUTOFF_POLICY}); its projection may include target-week stats")}],
                 "excluded": None if price else "missing_recorded_odds",
                 "status": STATUS_PENDING, "actual": None, "settledAt": None,
                 "settlement": None, "corrections": [],
@@ -462,6 +492,16 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     if new_ids:
         _log(data, "lock", gameKey=game_key, created=len(new_ids), origin=origin)
     return summary
+
+
+def _v7_fit_end():
+    from .v7 import CAL_FIT_END
+    return CAL_FIT_END
+
+
+def _v7_in_sample() -> str:
+    from .v7 import INTEGRITY_IN_SAMPLE
+    return INTEGRITY_IN_SAMPLE
 
 
 # ── settle ─────────────────────────────────────────────────────────────────

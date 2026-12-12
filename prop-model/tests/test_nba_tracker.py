@@ -1,0 +1,95 @@
+"""NBA simulated tracker: lock from banked DK captures, settle from the box score."""
+from datetime import date, datetime, timedelta, timezone
+
+import pandas as pd
+
+from propmodel.nba import tracker_nba as N
+
+KICK = datetime(2027, 1, 15, 0, 30, tzinfo=timezone.utc)  # Jan 14 7:30pm ET
+KEY = "20270114|BOS|NYK"
+
+
+def _frame(target_played=True):
+    rows = []
+    start = date(2026, 12, 1)
+    for i in range(12):
+        d = pd.Timestamp(start + timedelta(days=2 * i))
+        for team, opp in (("BOS", "NYK"), ("NYK", "BOS")):
+            for j in range(5):
+                rows.append({"game_id": f"g{i}", "season": 2027, "season_type": 2, "game_date": d,
+                             "team": team, "opponent": opp, "home": team == "BOS",
+                             "player_id": f"{team}{j}", "player_name": f"{team} Player{j}", "position": "G",
+                             "starter": j < 5, "dnp": False, "dnp_reason": None, "minutes": 30.0,
+                             "pts": 20.0 + j, "reb": 5.0, "oreb": 1.0, "dreb": 4.0, "ast": 4.0, "fg3m": 2.0,
+                             "fg3a": 6.0, "fga": 16.0, "fta": 4.0, "tov": 2.0, "stl": 1.0, "blk": 0.0})
+    gd = pd.Timestamp(date(2027, 1, 14))
+    for team, opp in (("BOS", "NYK"), ("NYK", "BOS")):
+        for j in range(5):
+            dnp = (team == "NYK" and j == 0) and not target_played
+            rows.append({"game_id": "gT", "season": 2027, "season_type": 2, "game_date": gd, "team": team,
+                         "opponent": opp, "home": team == "BOS", "player_id": f"{team}{j}",
+                         "player_name": f"{team} Player{j}", "position": "G", "starter": True, "dnp": dnp,
+                         "dnp_reason": "INJURY" if dnp else None, "minutes": 0.0 if dnp else 32.0,
+                         "pts": 0.0 if dnp else 30.0, "reb": 5.0, "oreb": 1.0, "dreb": 4.0, "ast": 4.0,
+                         "fg3m": 2.0, "fg3a": 6.0, "fga": 16.0, "fta": 4.0, "tov": 2.0, "stl": 1.0, "blk": 0.0})
+    return pd.DataFrame(rows)
+
+
+def _game():
+    snap = {"recordedAt": (KICK - timedelta(hours=1)).isoformat(), "source": "hourly-refresh", "lines": [
+        {"player": "BOS Player0", "stat": "points", "line": 19.5, "book": "DraftKings", "over": -115, "under": -105},
+        {"player": "NYK Player0", "stat": "points", "line": 21.5, "book": "DraftKings", "over": -110, "under": -110},
+        {"player": "NYK Player1", "stat": "goals", "line": 0.5, "book": "DraftKings", "over": -110, "under": -110},
+        {"player": "Nobody Known", "stat": "points", "line": 9.5, "book": "DraftKings", "over": -110, "under": -110},
+    ]}
+    after = {"recordedAt": (KICK + timedelta(minutes=5)).isoformat(), "lines": [
+        {"player": "BOS Player0", "stat": "points", "line": 40.5, "book": "DraftKings", "over": -110, "under": -110}]}
+    return {"kickoff": KICK.isoformat(), "lines": [snap, after], "live": []}
+
+
+def test_backfill_locks_both_versions_from_last_pre_tip_capture_only():
+    data = N.read_tracker(N.tracker_path(__import__("pathlib").Path("/nonexistent.json.gz")))
+    s = N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK + timedelta(days=1))
+    assert s["created"] == 4  # 2 known players x (nba-v1, nba-v2); unknown name + non-NBA stat skipped
+    ex = [N.expand_pick(data, k) for k in data["picks"]]
+    assert {p["modelVersion"] for p in ex} == {"nba-v1", "nba-v2"}
+    assert all(p["line"] in (19.5, 21.5) for p in ex)  # the in-game 40.5 capture is never used
+    assert all(p["predictionAt"] < p["kickoff"] for p in ex)
+    # history is cut the day before: the target game (30 pts) is not in the projection
+    assert all(p["projection"] < 26 for p in ex)
+    again = N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK + timedelta(days=2))
+    assert again["created"] == 0 and again["existing"] == 4
+
+
+def test_live_lock_refused_after_tip():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    s = N.lock_game(data, KEY, _game(), _frame(), origin="live", now=KICK + timedelta(minutes=1))
+    assert s["skipped"] == "after_tipoff" and not data["picks"]
+
+
+def test_settle_actual_and_dnp_void_and_idempotent():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    frame = _frame(target_played=False)
+    N.lock_game(data, KEY, _game(), frame, origin="backfill", now=KICK + timedelta(days=1))
+    r1 = N.settle_game(data, KEY, frame, now=KICK + timedelta(hours=6))
+    r2 = N.settle_game(data, KEY, frame, now=KICK + timedelta(hours=7))
+    assert r1["changed"] == 4 and r2["changed"] == 0
+    by_player = {(p["player"], p["v"]): p for p in data["picks"].values()}
+    assert by_player[("NYK Player0", "nba-v1")]["status"] == "void"
+    bos = by_player[("BOS Player0", "nba-v1")]
+    assert bos["actual"] == 30.0 and bos["status"] == ("won" if bos["side"] == "over" else "lost")
+
+
+def test_store_is_gzip_and_roundtrips(tmp_path):
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK + timedelta(days=1))
+    p = tmp_path / "tracker-nba.json.gz"
+    N.write_tracker(data, p)
+    assert p.read_bytes()[:2] == b"\x1f\x8b"
+    assert N.read_tracker(p)["picks"] == data["picks"]
+
+
+def test_line_probs_push_aware_on_integer_lines():
+    over, push = N.line_probs(10.0, 3.5, 10.0)
+    over_h, push_h = N.line_probs(10.0, 3.5, 10.5)
+    assert push > 0 and push_h == 0 and abs(over - over_h) < 1e-9

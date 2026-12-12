@@ -177,4 +177,35 @@ export function latestWeek(picks: TrackerPick[]): { weekStart: string | null; se
 
 export const TRACKED_STAT_LABELS: Record<string, string> = {
   passing_yards: 'Pass Yds', rushing_yards: 'Rush Yds', receiving_yards: 'Rec Yds', receptions: 'Receptions',
+  points: 'Points', rebounds: 'Rebounds', assists: 'Assists', threes: '3-Pointers',
+}
+
+/** Per-sport tracker config: the NFL and NBA models are separate, but the
+ *  simulated-performance panel renders both identically from this table. */
+export type TrackerSport = 'nfl' | 'nba'
+export const TRACKER_SPORTS: Record<TrackerSport, {
+  versions: { v: string; label: string; title: string }[]
+  defaultVersion: string
+  stats: string[]
+  start: string
+}> = {
+  nfl: {
+    versions: [
+      { v: 'v7', label: 'V7 (standard)', title: 'V6 projections with a market-anchored calibration and an EV gate' },
+      { v: 'v6', label: 'V6', title: 'Raw V6 probabilities, every priced pick played' },
+      { v: 'v3', label: 'V3 (TD)', title: 'Legacy engine (touchdown markets)' },
+    ],
+    defaultVersion: 'v7',
+    stats: ['passing_yards', 'rushing_yards', 'receiving_yards', 'receptions'],
+    start: 'kickoff',
+  },
+  nba: {
+    versions: [
+      { v: 'nba-v2', label: 'V2 (standard)', title: 'Player-specific priors + longer rate memory, market-anchored selection with an EV gate' },
+      { v: 'nba-v1', label: 'V1', title: 'Original minutes x rate model, every priced pick played' },
+    ],
+    defaultVersion: 'nba-v2',
+    stats: ['points', 'rebounds', 'assists', 'threes'],
+    start: 'tip-off',
+  },
 }

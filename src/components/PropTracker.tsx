@@ -2,7 +2,7 @@
 import { apiFetch } from '@/lib/api-base'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ErrorState } from '@/components/feedback'
-import { pickProfit, TRACKED_STAT_LABELS, type TrackerPick, type TrackerSummary } from '@/lib/propTracker'
+import { pickProfit, TRACKED_STAT_LABELS, TRACKER_SPORTS, type TrackerSport, type TrackerPick, type TrackerSummary } from '@/lib/propTracker'
 /** Why a pick was not playable (settlement/invalid-reason labels). */
 const REASON_LABEL: Record<string, string> = {
   missing_odds: 'No recorded DraftKings price for this side',
@@ -18,7 +18,8 @@ const REASON_LABEL: Record<string, string> = {
 import { formatPrice } from '@/lib/propEdge'
 
 /**
- * Simulated performance tracker shown above the NFL Prop Model table.
+ * Simulated performance tracker shown above the NFL and NBA Prop Model tables
+ * (one component, per-sport config in TRACKER_SPORTS — the models are separate).
  * SIMULATION ONLY: hypothetical flat-stake straight bets on the model's
  * published picks at the DraftKings line + odds locked before kickoff.
  * All numbers come from /api/prop-tracker (server-side records); changing
@@ -135,10 +136,12 @@ function PnlChart({ series, stake }: { series: TrackerSummary['series']; stake: 
   )
 }
 
-export function PropTracker({ version: displayedVersion, teamColor }: { version: 'v3' | 'v4' | 'v5' | 'v6'; teamColor: string }) {
-  const [version, setVersion] = useState<'v3' | 'v4' | 'v5' | 'v6'>(displayedVersion)
+export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColor }: { sport?: TrackerSport; version?: string; teamColor: string }) {
+  const cfg = TRACKER_SPORTS[sport]
+  const initial = displayedVersion && cfg.versions.some((o) => o.v === displayedVersion) ? displayedVersion : cfg.defaultVersion
+  const [version, setVersion] = useState<string>(initial)
   const [verified, setVerified] = useState<'1' | '0'>('1')
-  useEffect(() => { setVersion(displayedVersion) }, [displayedVersion])
+  useEffect(() => { setVersion(initial) }, [initial])
   const [scope, setScope] = useState<Scope>('season')
   const [pool, setPool] = useState<Pool>('playable')
   const [stat, setStat] = useState<string>('all')
@@ -154,11 +157,11 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
   const reqRef = useRef(0)
   const LIMIT = 25
 
-  useEffect(() => { setPage(0) }, [version, scope, pool, stat, side, verified])
+  useEffect(() => { setPage(0) }, [sport, version, scope, pool, stat, side, verified])
   useEffect(() => {
     const id = ++reqRef.current
     setLoading(true)
-    const q = new URLSearchParams({ version, scope, pool, stat, side, verified, stake: String(stake), offset: String(page * LIMIT), limit: String(LIMIT) })
+    const q = new URLSearchParams({ sport, version, scope, pool, stat, side, verified, stake: String(stake), offset: String(page * LIMIT), limit: String(LIMIT) })
     apiFetch(`/api/prop-tracker?${q.toString()}`, { signal: AbortSignal.timeout(15000) })
       .then(async (r) => {
         if (!r.ok) throw new Error(`Tracker returned ${r.status}`)
@@ -167,7 +170,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
       .then((j: TrackerResponse) => { if (id === reqRef.current) { setData(j); setError(null) } })
       .catch((e) => { if (id === reqRef.current) setError(e?.message ?? 'Tracker failed to load') })
       .finally(() => { if (id === reqRef.current) setLoading(false) })
-  }, [version, scope, pool, stat, side, verified, stake, page, nonce])
+  }, [sport, version, scope, pool, stat, side, verified, stake, page, nonce])
 
   const commitStake = () => {
     const v = Number(stakeText)
@@ -202,7 +205,7 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
           <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-fs-gold/15 text-fs-gold" title="Hypothetical results only. No real bets are placed.">Simulation · not real bets</span>
         </div>
         <div className="flex items-center gap-3">
-          <Chips label="Model version" value={version} onChange={setVersion} options={[{ v: 'v6', label: 'V6 (standard)' }, { v: 'v3', label: 'V3 (TD)' }]} />
+          <Chips label="Model version" value={version} onChange={setVersion} options={cfg.versions.map((o) => ({ v: o.v, label: o.label }))} />
           <label className="flex items-center gap-1 text-[11px] text-fs-muted">
             Stake $
             <input
@@ -253,18 +256,19 @@ export function PropTracker({ version: displayedVersion, teamColor }: { version:
           Stat
           <select aria-label="Statistical category" value={stat} onChange={(e) => setStat(e.target.value)} className="bg-fs-panel text-fs-text text-[11px] rounded border border-fs-line px-1 py-0.5">
             <option value="all">All</option>
-            {Object.entries(TRACKED_STAT_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            {cfg.stats.map((k) => <option key={k} value={k}>{TRACKED_STAT_LABELS[k] ?? k}</option>)}
           </select>
         </label>
       </div>
 
       <p className="mt-2 text-[11px] text-fs-muted-2">
-        {version.toUpperCase()} · tracking since {fmtDate(data?.meta.trackingStart ?? null)} · ${stake} flat stake at the recorded DraftKings line and odds, locked before kickoff
+        {sport.toUpperCase()} {(cfg.versions.find((o) => o.v === version)?.label ?? version).replace(' (standard)', '')} · tracking since {fmtDate(data?.meta.trackingStart ?? null)} · ${stake} flat stake at the recorded DraftKings line and odds, locked before {cfg.start}
+        {data && data.meta.totals.backfill > 0 ? <> · {data.meta.totals.backfill} replayed from banked pre-{cfg.start} DraftKings captures (backfill)</> : null}
         {s && s.settled > 0 ? <> · at a standardized −110 the same picks would be <span className={tone(s.netAtMinus110)}>{money(s.netAtMinus110)}</span> (estimate)</> : null}
         {data && data.meta.totals.excludedMissingOdds > 0 ? <> · {data.meta.totals.excludedMissingOdds} prediction{data.meta.totals.excludedMissingOdds === 1 ? '' : 's'} had no recorded odds and are excluded</> : null}
         {pool === 'all' ? ' · includes invalidated picks (not part of the default simulation)' : ''}
         {data && (data.meta.totals.unverified ?? 0) > 0 ? (
-          <> · {data.meta.totals.unverified} pick{data.meta.totals.unverified === 1 ? '' : 's'} flagged <span title="Locked from a pre-game snapshot produced before the 2026-12 data-cutoff fix: the projection may have included the target week's own stats. Kept for audit, excluded from verified totals.">unverified (pre-fix)</span>{verified === '1' ? ' and excluded' : ' — included in these totals'}</>
+          <> · {data.meta.totals.unverified} pick{data.meta.totals.unverified === 1 ? '' : 's'} flagged <span title={version === 'v7' ? "Games inside the window V7's calibration was fitted on (2026 weeks 6-13) are in-sample: kept for audit, excluded from verified totals." : "Locked from a pre-game snapshot produced before the 2026-12 data-cutoff fix: the projection may have included the target week's own stats. Kept for audit, excluded from verified totals."}>{version === 'v7' ? 'in-sample (calibration window)' : 'unverified (pre-fix)'}</span>{verified === '1' ? ' and excluded' : ' — included in these totals'}</>
         ) : null}
       </p>
 
