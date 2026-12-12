@@ -191,8 +191,9 @@ export const TRACKER_SPORTS: Record<TrackerSport, {
 }> = {
   nfl: {
     versions: [
-      { v: 'v7', label: 'V7 (standard)', title: 'V6 projections with a market-anchored calibration and an EV gate' },
+      { v: 'v7', label: 'V7 (standard)', title: 'Market-calibrated V6: corrects V6\'s over-lean, so in practice it mostly bets unders. Only games after Nov 30 2026 are an out-of-sample test.' },
       { v: 'v6', label: 'V6', title: 'Raw V6 probabilities, every priced pick played' },
+      { v: 'unders', label: 'All unders (baseline)', title: 'No model: every priced under at the locked price. V7 has to beat this to count as better.' },
       { v: 'v3', label: 'V3 (TD)', title: 'Legacy engine (touchdown markets)' },
     ],
     defaultVersion: 'v7',

@@ -382,6 +382,12 @@ def _v7_pick(row: dict, price: dict) -> Optional[dict]:
             "rank": sel["ev"], "pWin": p_side, "ev": sel["ev"]}
 
 
+def _unders_pick(row: dict, price: dict) -> dict:
+    """Baseline: the under at the locked price, no model involved."""
+    return {"side": "under", "playable": True, "reasons": [], "confidence": {"baseline": "all_unders"},
+            "rank": 0.0, "pWin": None, "ev": None}
+
+
 def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = None,
               week: Optional[int] = None, event_id: Optional[str] = None,
               origin: str = "live", stake: float = DEFAULT_STAKE) -> dict:
@@ -409,7 +415,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     v3_rows = [r for r in all_rows if r.get("model_version") != "v6"]
     v6_rows = meta.get("v6Rows") or [r for r in all_rows if r.get("model_version") == "v6"]
     # V7 re-selects the same V6 rows (same quantiles, same locked price).
-    sets = [("v3", v3_rows), ("v6", v6_rows), ("v7", v6_rows)]
+    # "unders" is a no-model baseline (bet every priced under) so V7 — which in
+    # practice is an under-lean — is always judged against the trivial rule.
+    sets = [("v3", v3_rows), ("v6", v6_rows), ("v7", v6_rows), ("unders", v6_rows)]
     integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
@@ -431,7 +439,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
             decided = None
             if price is not None:
                 decided = (_v3_pick(row, price) if version == "v3" else
-                           _v7_pick(row, price) if version == "v7" else _v6_pick(row, price))
+                           _v7_pick(row, price) if version == "v7" else
+                           _unders_pick(row, price) if version == "unders" else _v6_pick(row, price))
                 if decided is None:
                     continue
             pick_integrity = integrity

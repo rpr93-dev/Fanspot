@@ -158,6 +158,6 @@ def test_v6_pit_policy_is_verified_and_v6_rows_lock_separately():
     T.lock_game(data, "20261206|CHI|MIN", game, now=kick - timedelta(hours=2))
     picks = list(data["picks"].values())
     # V7 re-selects the same V6 row; Dec 6 is after the V7 fit window => both verified
-    assert sorted(p["modelVersion"] for p in picks) == ["v6", "v7"] and all(p["integrity"] == "verified" for p in picks)
+    assert sorted(p["modelVersion"] for p in picks) == ["unders", "v6", "v7"] and all(p["integrity"] == "verified" for p in picks)
     assert picks[0]["side"] in ("over", "under") and picks[0]["headline"] is False
     assert T.INTEGRITY_VERIFIED == "verified" and "schedule-v2" in T.VERIFIED_POLICIES

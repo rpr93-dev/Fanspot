@@ -31,7 +31,7 @@ const TRACKER_PATHS: Record<Sport, string> = {
 }
 const MAX_LIMIT = 200
 const VERSIONS: Record<Sport, Set<string>> = {
-  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7']),
+  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders']),
   nba: new Set(['nba-v1', 'nba-v2']),
 }
 const DEFAULT_VERSION: Record<Sport, string> = { nfl: 'v7', nba: 'nba-v2' }

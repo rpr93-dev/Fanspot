@@ -76,8 +76,8 @@ def test_lock_creates_versioned_picks_and_skips_untracked_stats():
     data = _empty()
     s = T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
     picks = list(data["picks"].values())
-    assert s["created"] == 6  # 2 tracked rows x 3 versions (v3, v6, v7); the anytime-TD row is excluded
-    assert {p["modelVersion"] for p in picks} == {"v3", "v6", "v7"}
+    assert s["created"] == 8  # 2 tracked rows x 4 versions (v3, v6, v7, unders baseline); the anytime-TD row is excluded
+    assert {p["modelVersion"] for p in picks} == {"v3", "v6", "v7", "unders"}
     assert all(p["stat"] in T.TRACKED_STATS for p in picks)
     goff3 = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert goff3["side"] == "over" and goff3["odds"] == -115 and goff3["oddsSource"] == "snapshot_row"
@@ -106,8 +106,8 @@ def test_lock_uses_nested_v6_payload_and_does_not_label_v6_rows_v3():
 
     s = T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
     picks = list(data["picks"].values())
-    assert s["created"] == 4  # v6 + v7 re-selection of the same rows
-    assert {p["modelVersion"] for p in picks} == {"v6", "v7"}
+    assert s["created"] == 6  # v6 + v7 + unders baseline on the same rows
+    assert {p["modelVersion"] for p in picks} == {"v6", "v7", "unders"}
     assert T.pick_id("v3", KEY, "Jared Goff", "passing_yards") not in data["picks"]
     assert T.pick_id("v6", KEY, "Jared Goff", "passing_yards") in data["picks"]
 
@@ -120,7 +120,7 @@ def test_lock_is_idempotent_and_never_rewrites():
     g2 = _game()
     g2["pre"]["rows"][0].update({"projection": 200.0, "line": 260.5, "over": 120, "under": -140})
     s = T.lock_game(data, KEY, g2, now=KICK - timedelta(hours=1))
-    assert s["created"] == 0 and s["existing"] == 6
+    assert s["created"] == 0 and s["existing"] == 8
     assert json.dumps(data["picks"], sort_keys=True) == before
 
 
@@ -196,7 +196,7 @@ def test_settle_win_loss_and_idempotent():
     r1 = T.settle_game(data, KEY, g, now=now)
     snap = json.dumps(data["picks"], sort_keys=True)
     r2 = T.settle_game(data, KEY, g, now=now + timedelta(hours=1))
-    assert r1["changed"] == 6 and r2["changed"] == 0
+    assert r1["changed"] == 8 and r2["changed"] == 0
     assert json.dumps(data["picks"], sort_keys=True) == snap
     goff = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert goff["status"] == "won" and T.pick_profit(goff) == pytest.approx(86.96, abs=0.01)
@@ -270,7 +270,7 @@ def test_run_lock_and_settle_file_roundtrip(tmp_path: Path):
     g = _game()
     ledger.write_text(json.dumps({"version": 1, "games": {KEY: g}}))
     out = T.run_lock(ledger, tracker, now=KICK - timedelta(hours=1))
-    assert out["results"][0]["created"] == 6
+    assert out["results"][0]["created"] == 8
     out2 = T.run_lock(ledger, tracker, now=KICK - timedelta(minutes=30))
     assert out2["results"][0]["created"] == 0
     _final(g, {"Jared Goff": {"passing_yards": 200}, "Jahmyr Gibbs": {"rushing_yards": 90}})
@@ -309,7 +309,7 @@ def test_audit_annotates_legacy_picks_once_without_touching_locked_fields():
     for p in data["picks"].values():
         p.pop("integrity"); p.pop("annotations")
     locked = {pid: {k: p.get(k) for k in T.LOCKED_FIELDS} for pid, p in data["picks"].items()}
-    assert T.audit_integrity(data)["annotated"] == 6
+    assert T.audit_integrity(data)["annotated"] == 8
     assert T.audit_integrity(data)["annotated"] == 0
     for pid, p in data["picks"].items():
         assert {k: p.get(k) for k in T.LOCKED_FIELDS} == locked[pid]

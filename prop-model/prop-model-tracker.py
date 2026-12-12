@@ -36,7 +36,7 @@ def main(argv=None) -> int:
     ap.add_argument("--event-id")
     ap.add_argument("--game-status-json", help="JSON {gameKey: 'canceled'|'postponed'}")
     ap.add_argument("--game-status", choices=["canceled", "postponed"], help="status for the single --game")
-    ap.add_argument("--version", choices=["v3", "v6", "v7"])
+    ap.add_argument("--version", choices=["v3", "v6", "v7", "unders"])
     ap.add_argument("--id")
     ap.add_argument("--status", choices=["void", "won", "lost", "push"])
     ap.add_argument("--note")

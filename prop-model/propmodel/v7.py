@@ -1,5 +1,10 @@
 """NFL prop model V7 = V6 distribution + market-anchored calibration + EV gate.
 
+Honest summary: V7 is the market price corrected for the 2026 under bias — in
+practice an under-lean (~99 % unders on the board); it does NOT beat a plain
+"bet every under" baseline (tracked as ``unders``) and its gain over V6 is not
+significant. See docs/nba/V2.md for the promotion bar.
+
 Why
 ---
 On the real DraftKings board (2,514 player-markets, 2026 weeks 6-13, prices
