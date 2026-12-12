@@ -141,7 +141,9 @@ function mapV6Row(r: any): Record<string, unknown> {
   const qv = (k: string): number | null => (q[k] == null ? null : Number(q[k]))
   const point = r?.point ?? {}
   const market = r?.market ?? null
-  const sel = r?.selection ?? null
+  // V7 is the standard pick (V6 distribution + market-anchored calibration);
+  // the raw V6 selection stays alongside for comparison.
+  const sel = r?.selection_v7 ?? r?.selection ?? null
   // V6 publishes no confidence scale. The badge is display emphasis derived
   // from the pick's playability/EV — never a separate model claim.
   const ev = sel?.ev ?? null
@@ -180,8 +182,10 @@ function mapV6Row(r: any): Record<string, unknown> {
     model_version: 'v6',
     v6: {
       selection: sel,
+      selection_v6: r?.selection ?? null,
       market,
-      p_over: market?.p_model_over ?? null,
+      // With a V7 pick, p_over is the calibrated probability the pick was made on.
+      p_over: r?.selection_v7?.p_cal_over ?? market?.p_model_over ?? null,
       quantiles: q,
       cutoff_policy: r?.cutoff_policy ?? null,
     },
