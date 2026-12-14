@@ -124,6 +124,8 @@ describe('/api/prop-tracker', () => {
           side: 'over', line: 1.5, odds: 120, ev: 0.0, pw: 0.45, status: 'lost', actual: 1, bad: ['below_ev_threshold'] },
         p3: { v: 'nba-v1', g: '20270114|BOS|NYK', player: 'B', pid: '2', team: 'NYK', stat: 'threes', proj: 2.3,
           side: 'over', line: 1.5, odds: 120, ev: 0.1, pw: 0.5, status: 'won', actual: 2 },
+        p4: { v: 'nba-v3', g: '20270114|BOS|NYK', player: 'B', pid: '2', team: 'NYK', stat: 'threes', proj: 2.4,
+          side: 'over', line: 1.5, odds: 120, ev: 0.04, pw: 0.48, status: 'won', actual: 2 },
       },
       byGame: {}, log: [],
     }))
@@ -136,6 +138,11 @@ describe('/api/prop-tracker', () => {
     expect(j.history.rows[0]).toMatchObject({ player: 'A', stat: 'points', season: 2027, weekStart: '2027-01-11', origin: 'backfill' })
     const v1 = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v1&scope=all'))).json()
     expect(v1.summary.net).toBe(120)
+    // nba-v3 is a shadow version: served on request, never the default
+    const v3 = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v3&scope=all'))).json()
+    expect(v3.summary.net).toBe(120)
+    expect(v3.history.rows[0]).toMatchObject({ modelVersion: 'nba-v3', integrity: 'verified' })
+    expect(j.meta.versions).toContain('nba-v3')
     const bad = await GET(new Request('http://x/api/prop-tracker?sport=nba&version=v6'))
     expect(bad.status).toBe(400)
   })

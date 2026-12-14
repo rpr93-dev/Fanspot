@@ -127,6 +127,13 @@ class NBAWeights:
     # without playing (injury / rest) get minutes x ramp[i].
     ramp_gap_days: int = 0
     ramp: tuple = (0.88, 0.94, 0.97)
+    # ── v3 knob (default = v1/v2 behaviour) ──
+    # "v3": minutes come from the frozen linear minutes model in
+    # ``minutes.py`` (recency + schedule/spread + pregame-injury-report
+    # teammate redistribution; docs/nba/MINUTES.md) instead of
+    # base x role x rotation x blowout x b2b. Rate/matchup/distribution unchanged.
+    minutes_model: str = "v2"
+    minutes_coef: dict = field(default_factory=dict)  # research override; empty = minutes.V3_COEF
 
 
 # NBA v1 = the original knobs; v2 = walk-forward-validated upgrades (see
@@ -138,8 +145,15 @@ NBA_V2_WEIGHTS = NBAWeights(
     player_prior=True, player_prior_group_minutes=150.0,
     rate_halflife=25.0, rate_window=60, minutes_halflife=3.0,
 )
+# nba-v3 (opt-in, research): nba-v2 with the v3 minutes model. Not the default
+# and not tracked; see docs/nba/MINUTES.md for the evidence.
+NBA_V3_WEIGHTS = NBAWeights(
+    player_prior=True, player_prior_group_minutes=150.0,
+    rate_halflife=25.0, rate_window=60, minutes_halflife=3.0,
+    minutes_model="v3",
+)
 NBA_MODEL_VERSION = "nba-v2"
-NBA_VERSIONS = {"nba-v1": NBA_V1_WEIGHTS, "nba-v2": NBA_V2_WEIGHTS}
+NBA_VERSIONS = {"nba-v1": NBA_V1_WEIGHTS, "nba-v2": NBA_V2_WEIGHTS, "nba-v3": NBA_V3_WEIGHTS}
 
 
 # ── distribution ────────────────────────────────────────────────────────────
@@ -444,7 +458,12 @@ def project_nba(
     preseason: bool = False,
     w: NBAWeights | None = None,
     extra_warnings: list[str] | None = None,
+    availability: dict | None = None,
 ) -> FullProjection:
+    """Project one player/stat. ``availability`` (nba-v3 only; ignored by
+    v1/v2) maps ESPN athlete id -> pregame injury-report status
+    ("Out"/"Doubtful"/"Questionable"/"Probable"/"Available") for the player's
+    team, taken from a report published before tip; ``None`` = no report."""
     w = w or NBAWeights()
     spec = get_nba_stat(stat)
     col = spec.columns[0]
@@ -497,6 +516,15 @@ def project_nba(
             warnings.append(f"return_from_absence: game {back + 1} back (minutes x{ramp:.2f})")
     pre = pre * ramp
     minutes_proj = base_min * role_factor * blow * b2b * pre
+    v3_inputs = None
+    if w.minutes_model == "v3":
+        minutes_proj, v3_inputs = _minutes_v3(ctx, pid, team, opponent, lines, event_date, availability,
+                                              w.minutes_coef or None)
+        minutes_proj *= (w.preseason_minutes if preseason else 1.0)
+        blow, b2b = 1.0, 1.0  # spread + back-to-back live inside the v3 minutes model
+        warnings = [x for x in warnings if not x.startswith(("blowout_minutes", "back_to_back"))]
+        if v3_inputs.get("vac", 0) >= 10:
+            warnings.append(f"teammates_out: {v3_inputs['vac']:.0f} recent minutes ruled out (report)")
 
     # 2. rate
     group = _pos_group(played.iloc[0]["position"])
@@ -593,5 +621,33 @@ def project_nba(
             "pace": round(pace, 4), "opp_factor": round(opp, 4), "market_factor": market,
             "blowout": round(blow, 4), "b2b": b2b, "phi": round(phi_eff, 3),
             "is_starter": bool(mp["is_starter"]),
+            **({"minutes_v3": v3_inputs} if v3_inputs is not None else {}),
         },
     )
+
+
+def _minutes_v3(ctx: NBAContext, pid: str, team: str, opponent: str, lines: GameLines | None,
+                event_date: date | None, availability: dict | None, coef: dict | None = None) -> tuple[float, dict]:
+    """nba-v3 minutes: frozen linear model over point-in-time features."""
+    from .minutes import PlayerLog, TeamLog, player_minute_features, predict_minutes, status_weight, teammate_features
+    logs = getattr(ctx, "_minutes_logs", None)
+    if logs is None:
+        logs = (PlayerLog(ctx.history), TeamLog(ctx.history))
+        ctx._minutes_logs = logs
+    plog, tlog = logs
+    d = event_date or ((ctx.cutoff + timedelta(days=1)) if ctx.cutoff else (ctx.data_through + timedelta(days=1)))
+    f = dict(player_minute_features(plog, str(pid), d) or {})
+    f["team_b2b"] = tlog.played_on(team, d - timedelta(days=1))
+    f["opp_b2b"] = tlog.played_on(opponent, d - timedelta(days=1)) if opponent else False
+    f["spread"] = abs(float(lines.spread)) if lines is not None and lines.spread is not None else None
+    if availability is not None:
+        av = {str(k): v for k, v in availability.items()}
+        tf = teammate_features(plog, tlog, team, str(pid), plog.pos_before(str(pid), d), d,
+                               tlog.active_roster(team, d, plog), lambda j: status_weight(av.get(j)))
+        f.update(tf)
+        f["has_report"] = True
+        f["own_status"] = av.get(str(pid), "")
+    m = predict_minutes(f, coef)
+    keep = ("ew3", "season_avg", "vac", "ret", "vac_same", "own_status", "spread", "team_b2b", "has_report")
+    return m, {k: (round(float(f[k]), 2) if isinstance(f.get(k), (int, float)) and not isinstance(f.get(k), bool) else f.get(k))
+               for k in keep if k in f}

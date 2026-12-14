@@ -7,7 +7,7 @@
     prop-model-tracker.py summary  [--version v3|v6]
     prop-model-tracker.py audit               # annotate pre-fix picks (integrity), idempotent
     prop-model-tracker.py compact-ledger      # drop line snapshots nothing reads (games > 3 days old)
-    prop-model-tracker.py backfill --sport nba  # replay NBA v1+v2 picks from banked pre-tip DK captures
+    prop-model-tracker.py backfill --sport nba  # replay NBA v1+v2 picks from banked pre-tip DK captures (nba-v3 is live-only)
     prop-model-tracker.py resolve  --id PICK --status void|won|lost|push --note TEXT   (manual verification)
 
 Game keys are ledger keys ``YYYYMMDD|TEAM|OPP`` (sorted team pair). All
@@ -146,7 +146,8 @@ def nba_main(args) -> int:
             out = N.run_lock_late(args.game[0], args.event_id, ledger_file=ledger, tracker_file=tracker, **kw)
         elif args.command in ("lock", "backfill"):
             out = N.run_lock(args.game, origin="live" if args.command == "lock" else "backfill",
-                             ledger_file=ledger, tracker_file=tracker, **kw)
+                             ledger_file=ledger, tracker_file=tracker,
+                             event_id=args.event_id if args.command == "lock" else None, **kw)
             if args.command == "backfill":
                 out["settle"] = N.run_settle(None, tracker_file=tracker, **kw)["results"]
         elif args.command == "settle":
