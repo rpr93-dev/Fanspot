@@ -110,10 +110,17 @@ export function pickTeamStarters(
       }
     }
 
-    // A team fields exactly one defense, so there is no starter to choose and no
-    // competition to report — the usual scoring would invent a contender.
+    // A team usually fields exactly one defense, but the feed can carry stale or
+    // duplicate unit rows. Pick deterministically — best projected unit, ties broken
+    // by id — instead of whatever row the provider happened to emit first. There is
+    // no competition to report, so the usual scoring would invent a contender.
     if (pos === 'D/ST') {
-      const unit = toCandidate(group[0])
+      const unit = toCandidate(
+        [...group].sort(
+          (a, b) =>
+            (b.projection?.points ?? 0) - (a.projection?.points ?? 0) || a.id - b.id,
+        )[0],
+      )
       return {
         pos,
         player: unit,

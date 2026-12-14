@@ -66,6 +66,17 @@ describe('pickTeamStarters', () => {
     expect(dst.unsettled).toBe(false)
   })
 
+  it('picks the D/ST deterministically when the feed carries stale unit rows', () => {
+    // Same roster in provider order and scrambled order must name the same unit:
+    // highest projected points wins, never an arbitrary first row.
+    const a = player({ name: 'Unit B', pos: 'D/ST', team: 'PIT', projectedPoints: 80 })
+    const b = player({ name: 'Unit A', pos: 'D/ST', team: 'PIT', projectedPoints: 95 })
+    for (const roster of [[a, b], [b, a]]) {
+      const dst = pickTeamStarters(roster, 'PIT').find((p) => p.pos === 'D/ST')
+      expect(dst?.player?.name).toBe('Unit A')
+    }
+  })
+
   it('reports a missing defense rather than borrowing another position', () => {
     const picks = pickTeamStarters([player({ name: 'A', pos: 'QB', team: 'KC' })], 'KC')
     const dst = picks.find((p) => p.pos === 'D/ST')!

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SUPPORTED_SPORTS, isFantasySportLive } from '@/lib/providers/fantasy-constants'
 import { buildUnifiedDatabase, unifiedToFantasyPlayerEnriched } from '@/lib/fantasy/unified-db'
-import { formatProjStats } from '@/lib/fantasy/steal-engine'
+import { buildConfidenceDriver, formatProjStats, posPoolSizeFor } from '@/lib/fantasy/steal-engine'
+import { resolveInjuryTier } from '@/lib/fantasy/injury-gate'
 import { searchWeb } from '@/lib/wigolo'
 import type { FantasySport, FantasyPlayerEnriched } from '@/lib/fantasy-types'
 
@@ -48,17 +49,16 @@ export async function GET(
     if (isNaN(season)) {
       return NextResponse.json({ error: 'invalid-season' }, { status: 400 })
     }
+    const scoringRaw = url.searchParams.get('scoring') ?? 'ppr'
+    const scoring: 'ppr' | 'half-ppr' | 'standard' =
+      scoringRaw === 'standard' || scoringRaw === 'half-ppr' ? scoringRaw : 'ppr'
 
     const { players: unified } = await buildUnifiedDatabase({ season })
+    const all: FantasyPlayerEnriched[] = unified.map(
+      (u) => unifiedToFantasyPlayerEnriched(u) as unknown as FantasyPlayerEnriched,
+    )
 
-    let player: FantasyPlayerEnriched | undefined
-    for (const u of unified) {
-      const normalized = unifiedToFantasyPlayerEnriched(u) as unknown as FantasyPlayerEnriched
-      if (normalized.id === id) {
-        player = normalized
-        break
-      }
-    }
+    const player = all.find((normalized) => normalized.id === id)
 
     if (!player) {
       return NextResponse.json({ error: 'player-not-found', playerId: id }, { status: 404 })
@@ -70,12 +70,38 @@ export async function GET(
 
     const news = await searchWeb(`${name} ${team === 'FA' ? '' : team}`.trim(), lowerSport, url.origin)
 
+    // Driver fields for the detail panel. Every value is recomputed from the SAME
+    // functions the steals board uses (resolveInjuryTier / buildConfidenceDriver /
+    // posPoolSizeFor) so the panel and the board can never disagree. It adds NO new
+    // ranking, valuation, or projection math — it only surfaces what the board already
+    // knows about this player.
+    const sleeperInfo = player.sleeper as Record<string, unknown> | undefined
+    const injury = resolveInjuryTier({
+      espnStatus: player.player.injuryStatus,
+      espnInjured: player.player.injured,
+      sleeperStatus: typeof sleeperInfo?.injury_status === 'string' ? sleeperInfo.injury_status : undefined,
+      rosterStatus: typeof sleeperInfo?.status === 'string' ? sleeperInfo.status : undefined,
+      bodyPart: typeof sleeperInfo?.injury_body_part === 'string' ? sleeperInfo.injury_body_part : undefined,
+      notes: typeof sleeperInfo?.injury_notes === 'string' ? sleeperInfo.injury_notes : undefined,
+    })
+
     return NextResponse.json(
       {
         playerId: id,
         name,
         pos: player.normalizedPosition,
         team,
+        drivers: {
+          injuryTier: injury.tier,
+          injuryDetail: injury.detail || undefined,
+          injurySource: injury.source,
+          injuryDesignationKnown: injury.designationKnown,
+          // Per-player lookups never run the board's headline cross-check.
+          injuryChecked: false,
+          confidenceDriver: buildConfidenceDriver(player),
+          posPoolSize: posPoolSizeFor(player, all, { scoringFormat: scoring }),
+          depthChartOrder: num(sleeperInfo?.depth_chart_order),
+        },
         bio: {
           age: num(s?.age),
           yearsExp: num(s?.years_exp),

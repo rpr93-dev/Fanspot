@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { BOARD_SORT_NOTE, ROSTER_RELEVANCE_PCT } from '@/lib/fantasy/steal-engine'
 import { resolveTeamTheme, themeVars } from '@/lib/fantasy/team-theme'
 import AuctionBoard from './AuctionBoard'
 import MockDraftRoom from './MockDraftRoom'
@@ -23,6 +24,8 @@ interface StealRow {
   projSlotValue: number
   adpSlotValue: number
   valueGap: number
+  valueGapPct?: number
+  stealScore?: number
   adpSource: 'espn' | 'popularity_fallback'
   conf: number
   ownedPct: number
@@ -61,6 +64,7 @@ interface BoardResponse {
   positions: string[]
   tracked: number
   generatedAt: string
+  methodology?: string
 }
 
 const SPORT_NAMES: Record<string, string> = { nfl: 'NFL', nba: 'NBA', mlb: 'MLB', nhl: 'NHL' }
@@ -116,6 +120,14 @@ function Row({
   const isValue = row.valueGap > 0
   // A suspension outranks any injury tag: it is why the player is unavailable.
   const badge = row.suspended ? { label: 'SUSPENDED', warn: false } : INJURY_BADGES[row.injuryTier]
+  // Popularity mode is directional-only: Sleeper search rank is not a draft price, so a
+  // precise ±pts figure would imply precision the source doesn't have.
+  const popularityMode = row.adpSource === 'popularity_fallback'
+  const drivers =
+    `Steal score ${(row.stealScore ?? 0).toFixed(3)} — ` +
+    `point gap ${isValue ? '+' : ''}${Math.round(row.valueGap)} pts ` +
+    `(${((row.valueGapPct ?? 0) * 100).toFixed(0)}% of projection) × confidence ${row.conf} × gap size. ` +
+    `Pool: ${row.pos}${row.posRank} proj vs ${row.pos}${row.adpRank} ${popularityMode ? 'popularity' : 'ADP'} of ${row.posPoolSize}.`
   return (
     <>
       <div
@@ -131,6 +143,7 @@ function Row({
         role="button"
         tabIndex={0}
         aria-expanded={open}
+        title={drivers}
       >
         <div className={styles.rank}>{watch ? '—' : index + 1}</div>
         <div className={styles.who}>
@@ -197,12 +210,19 @@ function Row({
           </div>
         </div>
         <FieldBar row={row} />
-        <div className={styles.gap}>
-          <div className={`${styles.num} ${isValue ? styles.pos : styles.neg}`}>
-            {isValue ? '+' : ''}{Math.round(row.valueGap)}
+        {popularityMode ? (
+          <div className={styles.gap} title="Rank source is Sleeper search popularity, not a draft price — direction only, no point figure.">
+            <div className={`${styles.num} ${styles.dir}`}>↕</div>
+            <div className={styles.lab}>directional only<br />not ADP-priced</div>
           </div>
-          <div className={styles.lab}>{isValue ? 'pts of value' : row.valueGap === 0 ? 'on value' : 'pts behind'}</div>
-        </div>
+        ) : (
+          <div className={styles.gap}>
+            <div className={`${styles.num} ${isValue ? styles.pos : styles.neg}`}>
+              {isValue ? '+' : ''}{Math.round(row.valueGap)}
+            </div>
+            <div className={styles.lab}>{isValue ? 'pts of value' : row.valueGap === 0 ? 'on value' : 'pts behind'}</div>
+          </div>
+        )}
       </div>
       {open && detail && <DetailPanel state={detail} />}
     </>
@@ -242,6 +262,7 @@ export default function FantasySportPage() {
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [tracked, setTracked] = useState(0)
   const [generatedAt, setGeneratedAt] = useState<string | null>(null)
+  const [methodology, setMethodology] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -297,6 +318,7 @@ export default function FantasySportPage() {
       setCounts(data.counts ?? {})
       setTracked(data.tracked ?? 0)
       setGeneratedAt(data.generatedAt)
+      setMethodology(data.methodology ?? null)
     } catch (err) {
       if (id !== requestId.current) return
       setError(err instanceof Error ? err.message : 'Failed to load the board')
@@ -323,7 +345,8 @@ export default function FantasySportPage() {
       rows.some((r) => r.playerId === targetPlayerId) ||
       injuryWatch.some((r) => r.playerId === targetPlayerId)
     if (!present) {
-      // The board only tracks players rostered in at least 1% of leagues, so a
+      // The board only tracks players rostered in at least ROSTER_RELEVANCE_PCT% of
+      // leagues, so a
       // deep-linked starter can legitimately be absent. Say so instead of leaving
       // an unexplained empty list.
       setMissingTarget(true)
@@ -508,9 +531,14 @@ export default function FantasySportPage() {
                 <option key={s.value} value={s.value}>{s.label}</option>
               ))}
             </select>
-            <select className={styles.select} value={adpPlatform} onChange={(e) => setAdpPlatform(e.target.value)}>
-              <option value="espn">ADP: ESPN</option>
-              <option value="sleeper">ADP: Sleeper</option>
+            <select
+              className={styles.select}
+              value={adpPlatform}
+              onChange={(e) => setAdpPlatform(e.target.value)}
+              title="ESPN uses real draft-persist ranks. The Sleeper option is a popularity fallback, never a draft price."
+            >
+              <option value="espn">Rank source: ESPN ADP</option>
+              <option value="sleeper">Rank source: Sleeper popularity (not ADP)</option>
             </select>
           </div>
 
@@ -544,7 +572,7 @@ export default function FantasySportPage() {
         {!loading && !error && missingTarget && (
           <p className={styles.notice}>
             {targetName ? `${targetName} isn't` : "That player isn't"} on the Steals board.
-            The board only ranks players rostered in at least 1% of leagues, so a listed
+            The board only ranks players rostered in at least {ROSTER_RELEVANCE_PCT}% of leagues, so a listed
             starter can still be absent — that's a signal in itself, not a missing record.
             <Link href={`/fantasy/${sport}?pos=${pos}`}>See every {pos} instead</Link>
           </p>
@@ -610,12 +638,19 @@ export default function FantasySportPage() {
               {generatedAt ? ` · updated ${new Date(generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
             </span>
           )}
-          <span>
+          <span title="The per-row figure is the point gap between the projected rank slot and the ADP-priced slot; the list order is that gap normalized to the player's projection and weighted by confidence — see How this board works below.">
             {mode === 'auction'
               ? 'value = projection above the last startable player, priced to your budget'
-              : 'gap = ADP rank − projected rank, within position'}
+              : BOARD_SORT_NOTE}
           </span>
         </footer>
+
+        {mode === 'snake' && methodology && (
+          <details className={styles.methodology}>
+            <summary className={styles.methodSummary}>How this board works</summary>
+            <p>{methodology}</p>
+          </details>
+        )}
       </div>
     </div>
   )

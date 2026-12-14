@@ -560,6 +560,11 @@
 .gap .num.neg {
   color: var(--red);
 }
+/* Popularity-ranked rows carry no point figure: direction only. */
+.gap .num.dir {
+  color: var(--gold);
+  font-size: 24px;
+}
 .gap .lab {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
@@ -840,6 +845,39 @@
   margin: 24px 0 0;
   padding-top: 16px;
   border-top: 1px solid var(--line);
+}
+.methodology .methodSummary {
+  font-family: var(--font-mono-data), monospace;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  letter-spacing: 0.04em;
+}
+.methodology p {
+  margin-top: 10px;
+  max-width: 840px;
+}
+
+.driverList {
+  list-style: none;
+  margin: 6px 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.driverItem {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+  padding-left: 14px;
+  position: relative;
+}
+.driverItem::before {
+  content: '·';
+  position: absolute;
+  left: 2px;
+  color: var(--muted-2);
 }
 
 .room {

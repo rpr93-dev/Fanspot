@@ -204,6 +204,52 @@ function getPosKey(p: FantasyPlayerEnriched): string {
 export const BOARD_POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K', 'D/ST'] as const
 export type BoardPosition = (typeof BOARD_POSITIONS)[number]
 
+/**
+ * What the board's sort actually is. Exported as copy: the UI footer must describe the
+ * real sort key (the confidence-weighted steal score), not the raw rank subtraction it
+ * used to advertise.
+ */
+export const BOARD_SORT_NOTE =
+  'sorted by steal score: point gap as a share of projection, weighted by confidence & gap size'
+
+const BOARD_POSITION_SET = new Set<string>(BOARD_POSITIONS)
+
+/**
+ * The single eligibility rule for board membership. Extracted so `posPoolSizeFor`
+ * counts the same pool `buildStealBoard` ranks — the UI's pool-size driver can never
+ * drift from the gate that produced a row.
+ */
+function eligibleEntry(
+  p: FantasyPlayerEnriched,
+  config: BoardConfig,
+): { adp: number; adpSource: AdpSource } | null {
+  if (!isActivePlayer(p)) return null
+  if (p.syntheticEspnId === true) return null
+  if (!BOARD_POSITION_SET.has(getPosKey(p))) return null
+  if (formatPoints(p, config.scoringFormat) <= 0) return null
+  if ((p.player.ownership?.percentOwned ?? 0) < ROSTER_RELEVANCE_PCT) return null
+
+  const { adp, source } = getPlatformAdp(p, config)
+  if (adp == null || adp <= 0) return null
+  return { adp, adpSource: source }
+}
+
+/**
+ * How many players pass board eligibility at this player's position — the size of the
+ * pool a row's within-position ranks are measured against. Read-only helper over the
+ * same predicate the engine applies; it computes no new ranking.
+ */
+export function posPoolSizeFor(player: FantasyPlayerEnriched, players: FantasyPlayerEnriched[], config: BoardConfig): number {
+  const pos = getPosKey(player)
+  if (!BOARD_POSITION_SET.has(pos)) return 0
+  let n = 0
+  for (const p of players) {
+    if (!eligibleEntry(p, config)) continue
+    if (getPosKey(p) === pos) n += 1
+  }
+  return n
+}
+
 export interface StealRow {
   playerId: number
   name: string
@@ -279,8 +325,10 @@ export interface BoardConfig {
  * Raised from 1% to 5% so deep-waiver names (1-5% rostered) are gated off the board
  * entirely: they are unownable in 12-team leagues and would otherwise surface huge
  * point gaps from curve noise rather than real difference-making value.
+ *
+ * Exported so UI copy states the same threshold the engine actually applies.
  */
-const ROSTER_RELEVANCE_PCT = 5
+export const ROSTER_RELEVANCE_PCT = 5
 
 /**
  * Ranks projection against ADP *within each position*, so a QB is never compared to a
@@ -293,21 +341,11 @@ export function buildStealBoard(
   environment?: Map<string, TeamEnvironment>,
   schemeSignals?: Map<string, SchemeSignal>,
 ): StealRow[] {
-  const boardPositions = new Set<string>(BOARD_POSITIONS)
-
   const eligible: { player: FantasyPlayerEnriched; adp: number; adpSource: AdpSource }[] = []
   for (const p of players) {
-    if (!isActivePlayer(p)) continue
-    if (p.syntheticEspnId === true) continue
-    const pos = getPosKey(p)
-    if (!boardPositions.has(pos)) continue
-    if (formatPoints(p, config.scoringFormat) <= 0) continue
-    if ((p.player.ownership?.percentOwned ?? 0) < ROSTER_RELEVANCE_PCT) continue
-
-    const { adp, source } = getPlatformAdp(p, config)
-    if (adp == null || adp <= 0) continue
-
-    eligible.push({ player: p, adp, adpSource: source })
+    const entry = eligibleEntry(p, config)
+    if (!entry) continue
+    eligible.push({ player: p, adp: entry.adp, adpSource: entry.adpSource })
   }
 
   const byPos = new Map<string, typeof eligible>()
@@ -455,7 +493,7 @@ export function envAdjustedGap(row: StealRow): number {
 }
 
 /** The prior-production fact behind the confidence score, phrased for the note. */
-function buildConfidenceDriver(p: FantasyPlayerEnriched): string {
+export function buildConfidenceDriver(p: FantasyPlayerEnriched): string {
   if (missedRecentSeason(p)) return 'No production last season'
 
   const priorPts = p.seasonActuals?.points ?? 0

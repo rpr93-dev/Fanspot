@@ -9,11 +9,23 @@ export interface PlayerNews {
   snippet: string
 }
 
+export interface PlayerDetailDrivers {
+  injuryTier?: string
+  injuryDetail?: string
+  injurySource?: string
+  injuryDesignationKnown?: boolean
+  injuryChecked?: boolean
+  confidenceDriver?: string
+  posPoolSize?: number
+  depthChartOrder?: number
+}
+
 export interface PlayerDetail {
   playerId: number
   name: string
   pos: string
   team: string
+  drivers?: PlayerDetailDrivers
   bio: {
     age?: number
     yearsExp?: number
@@ -43,6 +55,41 @@ function Stat({ label, value, alert }: { label: string; value: string; alert?: b
       <span className={`${styles.val} ${alert ? styles.injured : ''}`}>{value}</span>
     </div>
   )
+}
+
+/**
+ * Human-readable WHY lines from the board-computed driver fields the player route
+ * forwards. Pure presentation: every figure comes from the API, nothing is computed here.
+ */
+function driverLines(d: PlayerDetail): string[] {
+  const g = d.drivers
+  if (!g) return []
+  const lines: string[] = []
+
+  if (g.injuryTier === 'healthy' || g.injuryTier === 'out' || g.injuryTier === 'doubtful' ||
+      g.injuryTier === 'questionable' || g.injuryTier === 'probable' || g.injuryTier === 'severe') {
+    if (g.injuryDesignationKnown === false) {
+      lines.push('Injury: no provider reported a status — absence of a tag is not a clearance.')
+    } else {
+      const detail = g.injuryDetail ? ` — ${g.injuryDetail}` : ''
+      const verify = g.injuryChecked ? ' · headlines cross-checked' : ''
+      lines.push(`Injury: ${g.injuryTier}${detail} (source: ${g.injurySource ?? 'espn'}${verify}).`)
+    }
+  }
+
+  if (g.confidenceDriver) {
+    lines.push(`Confidence rests on: ${g.confidenceDriver.toLowerCase()}.`)
+  }
+
+  if (g.posPoolSize != null && g.posPoolSize > 0) {
+    lines.push(`Ranks are measured within a pool of ${g.posPoolSize} ${d.pos}s passing the board's roster-share gate.`)
+  }
+
+  if (g.depthChartOrder != null) {
+    lines.push(`Depth chart: ${d.pos}${g.depthChartOrder} on ${d.team}.`)
+  }
+
+  return lines
 }
 
 export function DetailPanel({
@@ -91,6 +138,17 @@ export function DetailPanel({
           {d.projection.line ? ` — ${d.projection.line}` : ''}
           {d.lastSeason ? ` · ${d.lastSeason.points} FP in ${d.lastSeason.year ?? 'the last completed season'}` : ''}
         </p>
+      )}
+
+      {driverLines(d).length > 0 && (
+        <>
+          <p className={styles.newsHead}>Why it ranks where it does</p>
+          <ul className={styles.driverList}>
+            {driverLines(d).map((line) => (
+              <li key={line} className={styles.driverItem}>{line}</li>
+            ))}
+          </ul>
+        </>
       )}
 
       <p className={styles.newsHead}>Latest news</p>
