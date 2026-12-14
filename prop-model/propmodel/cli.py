@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="NFL/NBA player prop projection pipeline")
     p.add_argument("--sport", choices=["nfl", "nba"], default="nfl", help="league to project (default nfl). nba = ESPN box-score minutes x rate model (propmodel/nba); stats points/rebounds/assists/threes; --seasons are ESPN season years (2026 = 2025-26)")
-    p.add_argument("--nba-model-version", choices=["nba-v1", "nba-v2"], default=None, help="NBA engine version (default nba-v2; nba-v1 = original knobs, kept for comparison)")
+    p.add_argument("--nba-model-version", choices=["nba-v1", "nba-v2", "nba-v3"], default=None, help="NBA engine version (default nba-v2; nba-v1 = original knobs, kept for comparison; nba-v3 = opt-in research minutes model, docs/nba/MINUTES.md)")
     p.add_argument("--player", help="player display name (single-run mode)")
     p.add_argument("--stat", help="stat key: passing_yards, rushing_yards, receiving_yards, receptions, tds")
     p.add_argument("--team", help="player's 3-letter team code (e.g. HOU)")
