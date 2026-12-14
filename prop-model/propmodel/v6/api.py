@@ -23,7 +23,7 @@ import pandas as pd
 from . import sources as S
 from .config import CUTOFF_POLICY, MODEL_VERSION, V6Config
 from .features import FTN_AVAILABLE_AFTER, STATS_AVAILABLE_AFTER, assert_pregame, build_table, matrix, schedule_frame
-from .models import add_baselines, line_probabilities
+from .models import add_baselines, eligible, line_probabilities
 from .selection import select
 
 HERE = Path(__file__).resolve().parents[2]
@@ -128,6 +128,13 @@ def project_batch(targets: list[V6Target], cfg: V6Config | None = None, frames: 
         r = r.iloc[[0]]
         if float(r["games_in_window"].fillna(0).iloc[0]) < cfg.min_history_games:
             out.append({**base, "refused_reason": f"INSUFFICIENT_HISTORY: < {cfg.min_history_games} prior games"})
+            continue
+        if eligible(r, t.stat, cfg.min_history_games).empty:
+            # The frozen heads were trained only on eligible() rows (position +
+            # pregame volume floor, models.ELIGIBLE_MIN). Scoring anyone else is
+            # extrapolation: QB rushing props (median ~3 carries vs the 8-carry
+            # floor) came out ~20 yd above the line, P(over) 0.84 vs 0.43 realised.
+            out.append({**base, "refused_reason": f"OUTSIDE_TRAINING_POPULATION: {t.stat}"})
             continue
         latest = assert_pregame(r.iloc[0], cfg.features)
         mdl = models[t.stat]
