@@ -10,6 +10,7 @@ writes are stdlib-only so the ledger works without pandas/numpy.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -209,10 +210,83 @@ def record_pre(team: str, opponent: str, event_date: str, record: dict,
     with LOCK:
         data = read_ledger(path)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
+        fill_pre_lines_from_captures(game, envelope)
         game["pre"] = envelope
         data["games"][key] = game
     write_ledger(data, path)
     return envelope
+
+
+# Sports whose pre snapshot is display-only (the NBA tracker prices from the
+# line captures, never from `pre`). NFL is excluded: its tracker locks the
+# lines in `pre`/`meta.v6Rows`, so filling them server-side would change its
+# inputs.
+FILL_PRE_LINES_SPORTS = frozenset({"NBA"})
+
+
+def _norm_player(name: Any) -> str:
+    n = re.sub(r"[^a-z0-9 ]", "", str(name or "").lower())
+    n = re.sub(r"\b(jr|sr|ii|iii|iv)\b", "", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+
+def _over_under_pick(projection: Any, sd: Any, line: float) -> dict:
+    """Python mirror of src/lib/propEdge.ts computeOverUnderEdge (pick/prob/edge)."""
+    if not isinstance(projection, (int, float)) or not isinstance(sd, (int, float)) or sd <= 0:
+        return {"pick": "over", "prob": 0.5, "edge": 0}
+    s = max(float(sd), 0.01)
+    p_over = 1.0 - 0.5 * (1.0 + math.erf((line - projection) / s / math.sqrt(2.0)))
+    return {"pick": "over" if projection - line >= 0 else "under", "prob": p_over, "edge": projection - line}
+
+
+def fill_pre_lines_from_captures(game: dict, envelope: dict) -> int:
+    """Fill book lines missing from a pre snapshot's rows from the banked DK captures.
+
+    The panel builds each row's line from its own /api/dk-props request; when
+    that request fails (e.g. mid-deploy) the snapshot used to be saved — and,
+    being write-once, locked — with no lines at all. Rows still missing a line
+    take it from the latest capture taken strictly before both the snapshot
+    and kickoff, so nothing after the snapshot can leak in. Rows that already
+    carry a line are never touched. Returns the number of rows filled.
+    """
+    meta = envelope.get("meta") or {}
+    if str(meta.get("sport") or "").upper() not in FILL_PRE_LINES_SPORTS:
+        return 0
+    rows = envelope.get("rows") or []
+    if not any(isinstance(r, dict) and r.get("line") is None for r in rows):
+        return 0
+    snap_at = parse_iso(envelope.get("recordedAt"))
+    kickoff = parse_iso(meta.get("kickoff")) or parse_iso(game.get("kickoff"))
+    if snap_at is None:
+        return 0
+    cutoff = min(snap_at, kickoff) if kickoff else snap_at
+    capture = None
+    for snap in game.get("lines") or []:
+        ts = parse_iso(snap.get("recordedAt")) if isinstance(snap, dict) else None
+        if ts is not None and ts < cutoff and (capture is None or ts > capture[0]):
+            capture = (ts, snap)
+    if capture is None:
+        return 0
+    index: dict = {}
+    for r in capture[1].get("lines") or []:
+        if not isinstance(r, dict) or not r.get("line") or r.get("over") is None or r.get("under") is None:
+            continue
+        index.setdefault((_norm_player(r.get("player")), r.get("stat")), r)
+    filled = 0
+    for row in rows:
+        if not isinstance(row, dict) or row.get("line") is not None:
+            continue
+        hit = index.get((_norm_player(row.get("player")), row.get("stat")))
+        if not hit:
+            continue
+        line = float(hit["line"])
+        row.update(line=line, book=hit.get("book"), over=hit["over"], under=hit["under"], books=1,
+                   **_over_under_pick(row.get("projection"), row.get("pred_sd"), line))
+        filled += 1
+    if filled:
+        meta["linesFilledFrom"] = {"capturedAt": capture[1].get("recordedAt"), "rows": filled}
+        envelope["meta"] = meta
+    return filled
 
 
 def _coerce_line_row(row: Any) -> Optional[dict]:

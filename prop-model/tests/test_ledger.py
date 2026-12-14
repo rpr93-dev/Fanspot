@@ -304,3 +304,66 @@ def test_record_live_replay_is_idempotent(path):
                        {"quarters": 2, "state": "in",
                         "rows": {"Drake Maye": {"passing_yards": 135}}}, path)
     assert len(ledger.load_game("NE", "NYJ", "20260909", path)["live"]) == 2
+
+
+# --- pre snapshots saved without lines (NBA) are filled from banked captures ---
+
+def _seed_captures(path, captures, kickoff="2026-12-15T00:00:00+00:00"):
+    game = ledger._blank_game("TOR", "CHA", "20261215")
+    game["kickoff"] = kickoff
+    game["lines"] = [{"recordedAt": ts, "source": "dk", "lines": rows} for ts, rows in captures]
+    path.write_text(json.dumps({"version": 1, "games": {ledger.make_key("TOR", "CHA", "20261215"): game}}))
+
+
+def _nba_pre(recorded_at, sport="NBA", **row_overrides):
+    row = {"player": "Scottie Barnes Jr.", "stat": "points", "projection": 24.1, "pred_sd": 7.0,
+           "line": None, "book": None, "over": None, "under": None, "books": 0,
+           "pick": None, "prob": None, "edge": None}
+    row.update(row_overrides)
+    return {"recordedAt": recorded_at, "sport": sport, "kickoff": "2026-12-15T00:00Z",
+            "rows": [row, {"player": "RJ Barrett", "stat": "points", "projection": 18.0,
+                           "pred_sd": 6.0, "line": None}]}
+
+
+def _dk(line, over=-110, under=-116, player="Scottie Barnes"):
+    return [{"player": player, "stat": "points", "line": line, "book": "DK NJ", "over": over, "under": under}]
+
+
+def test_nba_pre_without_lines_fills_from_latest_capture_before_snapshot(path):
+    _seed_captures(path, [("2026-12-14T22:00:40+00:00", _dk(26.5)),
+                          ("2026-12-14T23:00:47+00:00", _dk(27.5)),
+                          ("2026-12-14T23:10:00+00:00", _dk(28.5))])   # after the snapshot: never used
+    env = ledger.record_pre("TOR", "CHA", "20261215", _nba_pre("2026-12-14T23:03:29+00:00"), path)
+    row = env["rows"][0]
+    assert (row["line"], row["over"], row["under"], row["book"]) == (27.5, -110, -116, "DK NJ")
+    assert row["pick"] == "under" and row["prob"] < 0.5 and row["edge"] == pytest.approx(24.1 - 27.5)
+    assert env["rows"][1]["line"] is None          # no DK line for him: stays empty, never guessed
+    assert env["meta"]["linesFilledFrom"] == {"capturedAt": "2026-12-14T23:00:47+00:00", "rows": 1}
+    stored = ledger.load_game("TOR", "CHA", "20261215", path)["pre"]
+    assert stored["rows"][0]["line"] == 27.5
+
+
+def test_pre_fill_never_uses_a_capture_at_or_after_kickoff(path):
+    _seed_captures(path, [("2026-12-15T00:00:00+00:00", _dk(27.5))])
+    env = ledger.record_pre("TOR", "CHA", "20261215", _nba_pre("2026-12-15T00:05:00+00:00"), path)
+    assert env["rows"][0]["line"] is None and "linesFilledFrom" not in env["meta"]
+
+
+def test_pre_fill_keeps_lines_the_panel_already_set(path):
+    _seed_captures(path, [("2026-12-14T23:00:47+00:00", _dk(27.5))])
+    env = ledger.record_pre("TOR", "CHA", "20261215",
+                            _nba_pre("2026-12-14T23:03:29+00:00", line=25.5, over=-120, under=100, pick="under"), path)
+    assert env["rows"][0]["line"] == 25.5 and env["rows"][0]["over"] == -120
+
+
+def test_pre_fill_is_nba_only(path):
+    # The NFL tracker locks the lines in `pre`; its inputs must not change.
+    _seed_captures(path, [("2026-12-14T23:00:47+00:00", _dk(27.5))])
+    env = ledger.record_pre("TOR", "CHA", "20261215", _nba_pre("2026-12-14T23:03:29+00:00", sport="NFL"), path)
+    assert env["rows"][0]["line"] is None
+
+
+def test_pre_fill_skips_odds_only_capture_rows(path):
+    _seed_captures(path, [("2026-12-14T23:00:47+00:00", _dk(27.5, under=None))])
+    env = ledger.record_pre("TOR", "CHA", "20261215", _nba_pre("2026-12-14T23:03:29+00:00"), path)
+    assert env["rows"][0]["line"] is None
