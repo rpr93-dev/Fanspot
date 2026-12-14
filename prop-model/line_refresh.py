@@ -33,6 +33,8 @@ SCRAPE_TIMEOUT = 180
 # NBA simulated tracker: lock once the game is this close to tip (lines and
 # injury news have mostly settled; the hourly cadence guarantees one pass).
 NBA_LOCK_WINDOW = dt.timedelta(hours=3)
+# Post-lineup shadow lock (tracker_nba.lock_late enforces its own 60 min bound).
+NBA_LATE_WINDOW = dt.timedelta(minutes=55)
 GET_TIMEOUT = 60
 
 # The site's /api/dk-props is token-bucketed (30/min + burst) like the scraper
@@ -177,13 +179,76 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
         pre_games.append(game)
 
 
+def _late_lock(base, g, t1, t2, tag):
+    """Shadow "nba-starter" lock from the capture just banked. The tracker makes
+    it a no-op until ESPN has posted both starting fives."""
+    try:
+        tr = post(base, "/api/prop-tracker",
+                  {"action": "lock", "sport": "nba", "late": True, "team": t1, "opponent": t2,
+                   "eventDate": g["date"], "eventId": g.get("eventId")}, timeout=180)
+        for r in tr.get("results", []):
+            why = f" ({r['skipped']})" if r.get("skipped") else ""
+            print(f"[tracker] nba late lock {tag}: {r.get('created', 0)} new picks{why}", flush=True)
+    except Exception as e:
+        print(f"[tracker] nba late lock {tag} FAILED: {e}", flush=True)
+
+
+def late_pass(base, now) -> int:
+    """--late-only: NBA games tipping within NBA_LATE_WINDOW get one fresh DK
+    capture and the post-lineup shadow lock. Meant for a */10 cron; touches
+    nothing else (no finals, no other leagues) and is idle when no game is near."""
+    pre, seen = [], set()
+    for d in (-1, 0):  # late ET tips sit on the previous UTC date's board
+        day = (now + dt.timedelta(days=d)).strftime("%Y%m%d")
+        try:
+            sb = get_json("https://site.api.espn.com/apis/site/v2/sports/"
+                          f"{SCOREBOARD_SPORTS['NBA']}/scoreboard?dates={day}", timeout=30)
+        except Exception as e:
+            print(f"[late] NBA scoreboard {day} failed: {e}", flush=True)
+            continue
+        _classify(sb.get("events", []), now, now + NBA_LATE_WINDOW, pre, [], seen, "NBA")
+    done = 0
+    for g in pre:
+        kick = dt.datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
+        if not (now < kick <= now + NBA_LATE_WINDOW):
+            continue
+        tag = f"NBA {g['away']}@{g['home']} {g['date']}"
+        try:
+            sc = post(base, "/api/dk-props", {"team": g["away"], "opponent": g["home"], "gameDate": g["date"],
+                                              "sport": "nba", "gameTime": g.get("kickoff")}, timeout=SCRAPE_TIMEOUT)
+            rows = _flatten_scrape(sc.get("results"))
+            if not rows:
+                print(f"[late] {tag}: no lines", flush=True)
+                continue
+            t1, t2 = ledger_pair(g)
+            led = post(base, "/api/prop-ledger",
+                       {"action": "lines", "team": t1, "opponent": t2, "eventDate": g["date"],
+                        "record": {"lines": rows, "source": "late-capture", "kickoff": g.get("kickoff")}}, timeout=60)
+            if not led.get("ok"):
+                raise RuntimeError(f"ledger rejected: {led}")
+            # the standard lock is idempotent; it covers a game the hourly run missed
+            post(base, "/api/prop-tracker", {"action": "lock", "sport": "nba", "team": t1, "opponent": t2,
+                                             "eventDate": g["date"]}, timeout=180)
+            _late_lock(base, g, t1, t2, tag)
+            done += 1
+        except Exception as e:
+            print(f"[late] {tag} FAILED: {e}", flush=True)
+        time.sleep(PACING_SECONDS)
+    print(f"[late] {now.isoformat()} {done} game(s) near tip handled", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=int, default=168)
     ap.add_argument("--base", default="http://localhost:3000")
+    ap.add_argument("--late-only", action="store_true",
+                    help="only the NBA post-lineup capture for games about to tip (see late-capture.sh)")
     args = ap.parse_args()
 
     now = dt.datetime.now(dt.timezone.utc)
+    if args.late_only:
+        return late_pass(args.base, now)
     horizon = now + dt.timedelta(hours=args.hours)
     print(f"[lines] {now.isoformat()} window -> {horizon.isoformat()}", flush=True)
 
@@ -269,6 +334,8 @@ def main() -> int:
                     print(f"[tracker] nba lock {tag}: {made} new picks", flush=True)
                 except Exception as e:
                     print(f"[tracker] nba lock {tag} FAILED: {e}", flush=True)
+                if kick <= now + NBA_LATE_WINDOW:
+                    _late_lock(args.base, g, t1, t2, tag)
             if g["sport"] == "NFL":
                 # Simulated tracker: lock picks from the stored pre-kickoff
                 # snapshot + this banked capture (idempotent; never re-prices).

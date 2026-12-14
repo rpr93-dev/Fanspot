@@ -36,7 +36,10 @@ def main(argv=None) -> int:
     ap.add_argument("--event-id")
     ap.add_argument("--game-status-json", help="JSON {gameKey: 'canceled'|'postponed'}")
     ap.add_argument("--game-status", choices=["canceled", "postponed"], help="status for the single --game")
-    ap.add_argument("--version", choices=["v3", "v6", "v7", "unders"])
+    ap.add_argument("--version", choices=["v3", "v6", "v7", "unders", "jump"])
+    ap.add_argument("--late", action="store_true",
+                    help="NBA lock only: post-lineup shadow lock (nba-starter) for the single --game; "
+                         "no-op unless tip-off is within 60 min and ESPN has both starting fives")
     ap.add_argument("--id")
     ap.add_argument("--status", choices=["void", "won", "lost", "push"])
     ap.add_argument("--note")
@@ -136,7 +139,12 @@ def nba_main(args) -> int:
     tracker = Path(args.tracker) if args.tracker else None
     kw = {"cache_dir": Path(args.cache_dir), "fetch": not args.no_fetch}
     try:
-        if args.command in ("lock", "backfill"):
+        if args.command == "lock" and args.late:
+            if not args.game or len(args.game) != 1:
+                print("--late needs exactly one --game", file=sys.stderr)
+                return 2
+            out = N.run_lock_late(args.game[0], args.event_id, ledger_file=ledger, tracker_file=tracker, **kw)
+        elif args.command in ("lock", "backfill"):
             out = N.run_lock(args.game, origin="live" if args.command == "lock" else "backfill",
                              ledger_file=ledger, tracker_file=tracker, **kw)
             if args.command == "backfill":
@@ -148,7 +156,7 @@ def nba_main(args) -> int:
             out = N.run_settle(args.game, tracker_file=tracker, game_status=status, **kw)
         elif args.command == "summary":
             data = N.read_tracker(tracker)
-            out = {"ok": True, **{v: N.summary(data, v) for v in N.VERSIONS}}
+            out = {"ok": True, **{v: N.summary(data, v) for v in N.ALL_VERSIONS}}
         else:
             print(f"{args.command} is not supported for --sport nba", file=sys.stderr)
             return 2

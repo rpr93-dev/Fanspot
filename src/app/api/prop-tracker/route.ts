@@ -31,8 +31,8 @@ const TRACKER_PATHS: Record<Sport, string> = {
 }
 const MAX_LIMIT = 200
 const VERSIONS: Record<Sport, Set<string>> = {
-  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders']),
-  nba: new Set(['nba-v1', 'nba-v2']),
+  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders', 'jump']),
+  nba: new Set(['nba-v1', 'nba-v2', 'nba-ast', 'nba-starter']),
 }
 const DEFAULT_VERSION: Record<Sport, string> = { nfl: 'v7', nba: 'nba-v2' }
 const STATS: Record<Sport, Set<string>> = {
@@ -74,13 +74,14 @@ export function expandNbaPicks(raw: any): TrackerPick[] {
       id, modelVersion: p.v, season: nbaSeason(kickoff), week: null, weekStart: nbaWeekStart(kickoff),
       gameKey: p.g, teams: g.teams, kickoff, player: p.player, team: p.team ?? null, stat: p.stat,
       projection: Number(p.proj), side: p.side ?? null, line: p.line ?? null, odds: p.odds ?? null,
-      book: 'DraftKings', predictionAt: g.predictionAt ?? kickoff, oddsAt: g.oddsAt ?? null,
+      book: 'DraftKings', predictionAt: p.pa ?? g.predictionAt ?? kickoff, oddsAt: p.oa ?? g.oddsAt ?? null,
       lockedAt: g.lockedAt ?? kickoff, stake: 100,
       confidence: { pWin: p.pw ?? null, ev: p.ev ?? null },
       playable: !p.bad, invalidReasons: Array.isArray(p.bad) ? p.bad : [], headline: false,
       origin: g.origin ?? 'live', excluded: null, status: p.status, actual: p.actual ?? null,
       settledAt: null, settlement: st ? { source: st.src ?? null, note: st.note ?? null } : null,
-      integrity: 'verified',
+      // shadow rules stamp games from their discovery window as in-sample
+      integrity: typeof p.ig === 'string' ? p.ig : 'verified',
     })
   }
   return out
@@ -195,6 +196,8 @@ export async function POST(request: Request) {
     if (Number.isInteger(week) && week >= 1 && week <= 23) args.push('--week', String(week))
     const eventId = String(body?.eventId ?? '')
     if (/^\d{1,12}$/.test(eventId)) args.push('--event-id', eventId)
+    // NBA only: post-lineup shadow lock (a no-op until ESPN posts both starting fives)
+    if (sport === 'nba' && body?.late === true) args.push('--late')
   } else if (body?.gameStatus === 'canceled' || body?.gameStatus === 'postponed') {
     args.push('--game-status', body.gameStatus)
   }

@@ -61,6 +61,8 @@ TEAM_TZ = {  # standard-time UTC offset of each team's home stadium (static)
     **{t: -8 for t in ("LV", "LAC", "LA", "LAR", "SF", "SEA", "OAK", "SD")},
 }
 INJURY_ORD = {"out": 3, "doubtful": 2, "questionable": 1}
+VACATED_MAX_MISSED = 4   # team games the absent teammate has already missed
+VACATED_DECAY = 0.85     # per missed game: teammates' own shares absorb the rest
 PRACTICE_ORD = {"did not participate in practice": 2, "limited participation in practice": 1,
                 "full participation in practice": 0}
 
@@ -213,8 +215,9 @@ def build_table(frames: dict, cfg: V6Config, targets: pd.DataFrame | None = None
     else:
         st["_is_target"] = False
     tgames["_team_prev_kick"] = tgames.groupby("team")["kickoff_utc"].shift(1)
+    tgames["_team_game_n"] = tgames.sort_values("kickoff_utc").groupby("team").cumcount()
     st = st.merge(tgames[["game_id", "team", "kickoff_utc", "opponent", "is_home", "rest_days", "rest_diff", "tz_diff",
-                          "_team_prev_kick"]], on=["game_id", "team"], how="inner")
+                          "_team_prev_kick", "_team_game_n"]], on=["game_id", "team"], how="inner")
     if "as_of_utc" not in st.columns:
         st["as_of_utc"] = pd.NaT
     st["as_of_utc"] = pd.to_datetime(st["as_of_utc"], utc=True)
@@ -289,7 +292,11 @@ def _player_rolling(st: pd.DataFrame) -> pd.DataFrame:
         g["snap_missing"] = np.isnan(prev_share).astype(float)
         g["route_participation_ewm4"] = g["snap_share_ewm4"]
         g["route_source_is_proxy"] = 1.0
-        g["target_share_ewm8"] = _prior_wmean(tgt / np.where(a("team_targets") > 0, a("team_targets"), np.nan), 8, 10)
+        tshare = tgt / np.where(a("team_targets") > 0, a("team_targets"), np.nan)
+        g["target_share_ewm8"] = _prior_wmean(tshare, 8, 10)
+        # Same EWM but THROUGH this game: what the player's share feature would be
+        # at his next game. Only ever read for a LATER game he sits out (_vacated).
+        g["_ts_post"] = _prior_wmean(np.append(tshare, np.nan), 8, 10)[1:]
         g["air_yards_share_ewm8"] = _prior_wmean(a("receiving_air_yards") / np.where(np.abs(a("team_receiving_air_yards")) > 0,
                                                                                     a("team_receiving_air_yards"), np.nan), 8, 10)
         g["carry_share_ewm8"] = _prior_wmean(car / np.where(a("team_carries") > 0, a("team_carries"), np.nan), 8, 10)
@@ -450,17 +457,56 @@ def _injury(st: pd.DataFrame, inj: pd.DataFrame | None, cfg: V6Config) -> pd.Dat
         st.loc[usable, "injury_status"] = st.loc[usable, "injury_status_v"]
         st.loc[usable, "practice_participation"] = st.loc[usable, "practice_v"]
         st.loc[usable, "injury_missing"] = 0.0
-        # Vacated targets: teammates designated Out (pregame) free their share.
-        outs = st[usable & (st["injury_status"] >= 3)]
-        vac = outs.groupby(["game_id", "team"])["target_share_ewm8"].sum().rename("_vacated").reset_index()
-        st = st.merge(vac, on=["game_id", "team"], how="left")
-        st["_vacated"] = st["_vacated"].fillna(0.0)
-        self_out = (st["injury_status"] >= 3).astype(float) * st["target_share_ewm8"].fillna(0.0)
-        denom = (1.0 - (st["_vacated"] - self_out)).clip(lower=0.2)
-        st["target_share_vacated_adj"] = st["target_share_ewm8"] / denom
+        if cfg.vacated_source == "injury_report":
+            st = _vacated(st, i)
+            report_known = st["_avail_injury"] <= st["as_of_utc"]
+            freed = (st["_vacated"] - st["_self_vacated"]).where(report_known, 0.0).clip(lower=0.0)
+            st["target_share_vacated_adj"] = st["target_share_ewm8"] / (1.0 - freed).clip(lower=0.2)
+        else:
+            # "game_rows": what the frozen models were trained on. It sums over
+            # the game's own rows, where an Out player never appears, so it is
+            # effectively plain target share. Kept verbatim; see _vacated.
+            outs = st[usable & (st["injury_status"] >= 3)]
+            vac = outs.groupby(["game_id", "team"])["target_share_ewm8"].sum().rename("_vacated").reset_index()
+            st = st.merge(vac, on=["game_id", "team"], how="left")
+            st["_vacated"] = st["_vacated"].fillna(0.0)
+            self_out = (st["injury_status"] >= 3).astype(float) * st["target_share_ewm8"].fillna(0.0)
+            denom = (1.0 - (st["_vacated"] - self_out)).clip(lower=0.2)
+            st["target_share_vacated_adj"] = st["target_share_ewm8"] / denom
     else:
         st["target_share_vacated_adj"] = st["target_share_ewm8"]
     st["_avail_injury"] = st["_avail_injury"].where(st["injury_missing"] == 0, st["as_of_utc"])
+    return st
+
+
+def _vacated(st: pd.DataFrame, i: pd.DataFrame) -> pd.DataFrame:
+    """Target share freed by teammates this week's report rules Out/Doubtful.
+
+    ``vacated_source="injury_report"`` (opt-in; the frozen models use the legacy
+    "game_rows"). A player who is Out has NO stats row for the game, so the
+    share has to come from the report joined to his last game played (the legacy
+    path sums over rows of the game itself and fires in 0.01 % of rows). The share
+    is his EWM through that last game (``_ts_post``, strictly before this
+    kickoff). Only recent absences count — at most VACATED_MAX_MISSED team games
+    already missed, decayed, because teammates' own shares absorb a long one.
+    Adds ``_vacated`` (team total) and ``_self_vacated`` (the row's own part).
+    """
+    played = st.loc[~st["_is_target"].astype(bool) & st["_ts_post"].notna(),
+                    ["player_id", "season", "week", "team", "_ts_post", "_team_game_n"]]
+    outs = i.loc[i["injury_status_v"] >= 2, ["season", "week", "gsis_id"]].rename(columns={"gsis_id": "player_id"})
+    outs = outs.dropna().drop_duplicates()
+    m = outs.merge(played, on=["player_id", "season"], suffixes=("", "_last"))
+    m = m[m["week_last"] < m["week"]].sort_values("week_last").drop_duplicates(["player_id", "season", "week"], keep="last")
+    games = st[["game_id", "team", "season", "week", "_team_game_n"]].drop_duplicates(["game_id", "team"])
+    m = m.merge(games, on=["team", "season", "week"], suffixes=("_last", ""))
+    missed = m["_team_game_n"] - m["_team_game_n_last"] - 1
+    m = m[(missed >= 0) & (missed <= VACATED_MAX_MISSED)].copy()
+    m["_self_vacated"] = m["_ts_post"] * VACATED_DECAY ** missed[m.index]
+    team = m.groupby(["game_id", "team"])["_self_vacated"].sum().rename("_vacated").reset_index()
+    st = st.merge(team, on=["game_id", "team"], how="left")
+    st = st.merge(m[["game_id", "player_id", "_self_vacated"]], on=["game_id", "player_id"], how="left")
+    st["_vacated"] = st["_vacated"].fillna(0.0)
+    st["_self_vacated"] = st["_self_vacated"].fillna(0.0)
     return st
 
 

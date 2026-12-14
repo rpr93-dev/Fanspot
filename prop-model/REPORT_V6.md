@@ -175,6 +175,15 @@ slightly narrow (0.44–0.50). Only the central 80 % interval is conformalized.
 research finding F2, the mean absorbs early-exit and benching tails. Use
 `p50` for point comparisons and median-type lines. Muse should report both.
 
+**`target_share_vacated_adj` is inert in the frozen models (found 2026-12).**
+It sums the share of Out players over the game's own rows, where an Out player
+never appears, so it equals plain target share in 99.99 % of rows. The fix is
+implemented as `V6Config.vacated_source = "injury_report"` and is off by
+default: retrained on validation it removes the under-projection on affected
+receiving rows (bias +1.02 → +0.05 yards) but changes MAE by about 0.1 %, which
+does not justify re-freezing. Numbers and the switch-on procedure are in
+`docs/EDGE_RESEARCH_2026-12.md`.
+
 ### 5.5 Ablations (validation 2023–24; positive Δ = the block helped; uncorrected CIs)
 
 | ablation | finding |

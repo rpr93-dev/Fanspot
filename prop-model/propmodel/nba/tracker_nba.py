@@ -52,6 +52,24 @@ SPORT = "NBA"
 TRACKED = ("points", "rebounds", "assists", "threes")
 STAT_COL = {"points": "pts", "rebounds": "reb", "assists": "ast", "threes": "fg3m"}
 VERSIONS = ("nba-v1", "nba-v2")
+# Shadow policies (2026-12 research, prop-model/docs/EDGE_RESEARCH_2026-12.md):
+# hypotheses tracked on the same prices, never the board pick.
+#   nba-ast      assists only; v1 P(over) stacked on the de-vigged price
+#                (coefficients fitted on 2026-11-10..11-30), EV >= 0.04.
+#   nba-starter  OVER points/threes for a player ESPN confirms in tonight's
+#                starting five while the v2 model still treats him as a bench
+#                player; priced from a capture taken AFTER lineups are posted
+#                (late lock only, never backfilled).
+SHADOW_VERSIONS = ("nba-ast", "nba-starter")
+ALL_VERSIONS = VERSIONS + SHADOW_VERSIONS
+AST_COEF = (0.097, 0.299, 0.974)   # a + b*logit(p_v1_over) + c*logit(p_market_over)
+AST_MIN_EV = 0.04
+# Everything up to here was seen while the shadow rules were chosen.
+DISCOVERY_END = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+INTEGRITY_IN_SAMPLE = "in_sample_discovery"
+STARTER_STATS = ("points", "threes")
+LATE_WINDOW = timedelta(minutes=60)        # late lock only this close to tip-off
+LATE_PRICE_MAX_AGE = timedelta(minutes=20)  # ...and only from a fresh capture
 MAX_LOG = 500
 # A live lock prices off the newest capture at most this old.
 LIVE_PRICE_MAX_AGE = timedelta(hours=12)
@@ -96,7 +114,7 @@ def expand_pick(data: dict, pid: str) -> dict:
         "lockedAt": g.get("lockedAt"), "stake": DEFAULT_STAKE,
         "confidence": {"pWin": p.get("pw"), "ev": p.get("ev")},
         "playable": not p.get("bad"), "invalidReasons": p.get("bad") or [], "headline": False,
-        "origin": g.get("origin"), "excluded": None, "integrity": "verified",
+        "origin": g.get("origin"), "excluded": None, "integrity": p.get("ig") or "verified",
         "status": p["status"], "actual": p.get("actual"), "settledAt": st.get("at"),
         "settlement": {"source": st.get("src"), "note": st.get("note")} if st else None,
     }
@@ -222,6 +240,48 @@ def select(version: str, p_over: float, push: float, over_odds, under_odds) -> O
     return {"side": side, "ev": round(ev, 4), "pWin": round(p if side == "over" else 1 - p, 4),
             "pModelOver": round(p_over, 4), "pMarketOver": round(p_mkt, 4),
             "playable": not reasons, "reasons": reasons}
+
+
+def select_assists(p_v1_over: float, push: float, over_odds, under_odds) -> Optional[dict]:
+    """nba-ast shadow rule: frozen stack of the v1 probability on the price."""
+    if american_payout(over_odds) is None or american_payout(under_odds) is None:
+        return None
+    p_mkt = devig(over_odds, under_odds, "power")[0]
+    a, b, c = AST_COEF
+    p = 1.0 / (1.0 + math.exp(-(a + b * _logit(p_v1_over) + c * _logit(p_mkt))))
+    ev_o, ev_u = _ev(p, push, over_odds), _ev(1 - p, push, under_odds)
+    side = "over" if ev_o > ev_u else "under"
+    ev = ev_o if side == "over" else ev_u
+    reasons = [] if ev >= AST_MIN_EV else ["below_ev_threshold"]
+    return {"side": side, "ev": round(ev, 4), "pWin": round(p if side == "over" else 1 - p, 4),
+            "playable": not reasons, "reasons": reasons}
+
+
+def fetch_confirmed_starters(event_id: Optional[str], timeout: float = 20.0) -> Optional[set]:
+    """ESPN athlete ids flagged ``starter`` in the event summary, or None when
+    both starting fives are not posted yet (or the network is off / fails).
+    Never guesses: fewer than 10 flagged starters => None."""
+    if not event_id or os.environ.get("PROPMODEL_NO_NETWORK"):
+        return None
+    try:
+        import urllib.request
+        url = f"https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event={int(event_id)}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Fanspot-tracker/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            s = json.load(r)
+    except Exception:  # noqa: BLE001 — a missing feed just means no late picks
+        return None
+    ids: set = set()
+    teams = 0
+    for t in (s.get("boxscore") or {}).get("players") or []:
+        n = 0
+        for grp in t.get("statistics") or []:
+            for a in grp.get("athletes") or []:
+                if a.get("starter") and (a.get("athlete") or {}).get("id"):
+                    ids.add(str(a["athlete"]["id"]))
+                    n += 1
+        teams += n >= 5
+    return ids if teams >= 2 and len(ids) >= 10 else None
 
 
 # ── prices ─────────────────────────────────────────────────────────────────
@@ -354,6 +414,35 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
             data["picks"][pid] = rec
             data["byGame"].setdefault(game_key, []).append(pid)
             created.append(pid)
+        if stat == "assists":
+            pid = pick_id("nba-ast", game_key, pr["player"], stat)
+            if pid in data["picks"]:
+                summary["existing"] += 1
+                continue
+            proj = project_nba(ctx, res.player_id, pr["player"], stat, team, opp,
+                               event_date=gday, w=NBA_VERSIONS["nba-v1"])
+            if proj.projection is None:
+                continue
+            p_over, push = line_probs(proj.projection, proj.pred_sd, pr["line"])
+            sel = select_assists(p_over, push, pr["over"], pr["under"])
+            if sel is None:
+                continue
+            rec = {"v": "nba-ast", "g": game_key, "player": pr["player"], "pid": res.player_id,
+                   "team": team, "stat": stat, "proj": round(float(proj.projection), 2),
+                   "side": sel["side"], "line": pr["line"],
+                   "odds": pr["over"] if sel["side"] == "over" else pr["under"],
+                   "ev": sel["ev"], "pw": sel["pWin"], "status": STATUS_PENDING}
+            if not sel["playable"]:
+                rec["bad"] = sel["reasons"]
+            if kickoff <= DISCOVERY_END:
+                rec["ig"] = INTEGRITY_IN_SAMPLE
+            g0 = data["games"].get(game_key)
+            if g0 is not None and g0.get("oddsAt") != odds_at.isoformat(timespec="seconds"):
+                rec["oa"] = odds_at.isoformat(timespec="seconds")
+                rec["pa"] = predicted_at.isoformat(timespec="seconds")
+            data["picks"][pid] = rec
+            data["byGame"].setdefault(game_key, []).append(pid)
+            created.append(pid)
     summary["created"] = len(created)
     if created and game_key not in data["games"]:
         data["games"][game_key] = {
@@ -363,6 +452,86 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
         }
     if created:
         _log(data, "lock", gameKey=game_key, created=len(created), origin=origin)
+    return summary
+
+
+def lock_late(data: dict, game_key: str, game: dict, frame, starters: Optional[set],
+              now: Optional[datetime] = None, ctx_cache: Optional[dict] = None) -> dict:
+    """nba-starter shadow picks for one game, from a capture taken after the
+    starting lineups were posted. Live only; a no-op unless (a) tip-off is
+    within LATE_WINDOW, (b) ESPN has both starting fives, and (c) a DK capture
+    no older than LATE_PRICE_MAX_AGE exists."""
+    from .model import NBA_VERSIONS, NBAContext, project_nba
+    from .players import NameIndex, resolve_nba_player
+
+    now = now or datetime.now(timezone.utc)
+    summary = {"gameKey": game_key, "created": 0, "existing": 0, "skipped": None, "late": True}
+    kickoff = parse_iso(game.get("kickoff")) or parse_iso(((game.get("pre") or {}).get("meta") or {}).get("kickoff"))
+    if kickoff is None:
+        summary["skipped"] = "kickoff_unknown"
+        return summary
+    if now >= kickoff:
+        summary["skipped"] = "after_tipoff"
+        return summary
+    if kickoff - now > LATE_WINDOW:
+        summary["skipped"] = "too_early"
+        return summary
+    if not starters:
+        summary["skipped"] = "lineups_not_posted"
+        return summary
+    snaps = [(ts, s) for ts, s in _snapshots_before(game, now + timedelta(seconds=1))
+             if now - ts <= LATE_PRICE_MAX_AGE]
+    if not snaps:
+        summary["skipped"] = "no_fresh_prices"
+        return summary
+    odds_at, snap = snaps[-1]
+    prices = snapshot_prices(snap)
+    gday = et_date(kickoff)
+    cutoff = gday - timedelta(days=1)
+    ckey = cutoff.isoformat()
+    if ctx_cache is not None and ckey in ctx_cache:
+        ctx, index = ctx_cache[ckey]
+    else:
+        ctx = NBAContext(frame, cutoff=cutoff)
+        index = NameIndex(ctx.history)
+        if ctx_cache is not None:
+            ctx_cache.clear()
+            ctx_cache[ckey] = (ctx, index)
+    teams = _game_teams(game_key)
+    created = []
+    for (nkey, stat), pr in sorted(prices.items()):
+        if stat not in STARTER_STATS or american_payout(pr["over"]) is None:
+            continue
+        res = resolve_nba_player(index, pr["player"], None)
+        if res.player_id is None or res.last_team not in teams or str(res.player_id) not in starters:
+            continue
+        pid = pick_id("nba-starter", game_key, pr["player"], stat)
+        if pid in data["picks"]:
+            summary["existing"] += 1
+            continue
+        team = res.last_team
+        opp = teams[1] if teams[0] == team else teams[0]
+        proj = project_nba(ctx, res.player_id, pr["player"], stat, team, opp,
+                           event_date=gday, w=NBA_VERSIONS["nba-v2"])
+        if proj.projection is None or (proj.inputs or {}).get("is_starter") is not False:
+            continue  # only players the model still treats as bench
+        data["picks"][pid] = {
+            "v": "nba-starter", "g": game_key, "player": pr["player"], "pid": res.player_id, "team": team,
+            "stat": stat, "proj": round(float(proj.projection), 2), "side": "over", "line": pr["line"],
+            "odds": pr["over"], "status": STATUS_PENDING,
+            "oa": odds_at.isoformat(timespec="seconds"), "pa": now.isoformat(timespec="seconds"),
+        }
+        data["byGame"].setdefault(game_key, []).append(pid)
+        created.append(pid)
+    summary["created"] = len(created)
+    if created and game_key not in data["games"]:
+        data["games"][game_key] = {
+            "kickoff": kickoff.isoformat(), "teams": teams, "origin": "live",
+            "predictionAt": now.isoformat(timespec="seconds"),
+            "oddsAt": odds_at.isoformat(timespec="seconds"), "lockedAt": now.isoformat(timespec="seconds"),
+        }
+    if created:
+        _log(data, "lock_late", gameKey=game_key, created=len(created))
     return summary
 
 
@@ -474,6 +643,33 @@ def _seasons_for(keys: Iterable[str]) -> list[int]:
         s = d.year + 1 if d.month >= 8 else d.year
         out.update({s - 1, s})  # previous season feeds the player prior
     return sorted(out)
+
+
+def run_lock_late(game_key: str, event_id: Optional[str], ledger_file=None, tracker_file=None,
+                  cache_dir: Optional[Path] = None, now: Optional[datetime] = None, fetch: bool = True,
+                  starters: Optional[set] = None) -> dict:
+    """Late (post-lineup) lock of one NBA game. Cheap no-op when it is too
+    early, too late, or lineups are not posted."""
+    led = read_ledger(ledger_file)
+    game = led["games"].get(game_key)
+    if not game:
+        return {"ok": True, "results": [{"gameKey": game_key, "skipped": "no_ledger_game", "late": True}]}
+    now = now or datetime.now(timezone.utc)
+    kickoff = parse_iso(game.get("kickoff"))
+    if kickoff is None or now >= kickoff or kickoff - now > LATE_WINDOW:
+        return {"ok": True, "results": [{"gameKey": game_key, "skipped": "outside_late_window", "late": True}]}
+    if starters is None:
+        starters = fetch_confirmed_starters(event_id)
+    if not starters:
+        return {"ok": True, "results": [{"gameKey": game_key, "skipped": "lineups_not_posted", "late": True}]}
+    tpath = tracker_path(tracker_file)
+    frame = load_frame(cache_dir or Path(__file__).resolve().parents[2] / "cache", _seasons_for([game_key]), fetch=fetch)
+    with _FileLock(tpath):
+        data = read_tracker(tpath)
+        res = lock_late(data, game_key, game, frame, starters, now=now)
+        if res.get("created"):
+            write_tracker(data, tpath)
+    return {"ok": True, "results": [res]}
 
 
 def run_lock(game_keys: Optional[list[str]] = None, origin: str = "live", ledger_file=None,

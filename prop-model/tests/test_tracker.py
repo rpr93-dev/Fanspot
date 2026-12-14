@@ -356,3 +356,59 @@ def test_v7_is_out_of_sample_after_fit_window_and_anchors_to_market():
     assert 0.44 < v7.calibrated_over(0.9, 0.5) < 0.52
     # the frozen intercept is the measured under-lean: a coin-flip at -110/-110 leans under
     assert v7.select(0.5, 0.0, -110, -110)["side"] == "under"
+
+
+# ── "jump" shadow policy ───────────────────────────────────────────────────
+
+def _prev_game(line, stat="rushing_yards", player="Jahmyr Gibbs", days=7):
+    k = KICK - timedelta(days=days)
+    return {"kickoff": _iso(k), "team": "DET", "opponent": "CHI", "lines": [], "live": [],
+            "finalLines": {"recordedAt": _iso(k - timedelta(minutes=30)), "lines": [
+                {"player": player, "stat": stat, "line": line, "over": -110, "under": -110,
+                 "book": "DraftKings"}]}}
+
+
+def test_jump_under_fires_only_on_a_25pct_line_jump_and_is_in_sample_before_cutoff():
+    g = _game()
+    g["pre"]["meta"]["cutoffPolicy"] = "v6-pit"
+    prev = T.prev_line_index({"games": {"a": _prev_game(50.5), KEY: g}})
+    data = _empty()
+    T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2), prev_lines=prev)
+    jumps = [p for p in data["picks"].values() if p["modelVersion"] == "jump"]
+    assert len(jumps) == 1                                   # Goff has no jump stat / no history
+    p = jumps[0]
+    assert (p["player"], p["stat"], p["side"], p["line"], p["odds"]) == ("Jahmyr Gibbs", "rushing_yards", "under", 74.5, -110)
+    assert p["confidence"]["prevLine"] == 50.5 and p["playable"]
+    assert p["integrity"] == T.INTEGRITY_IN_SAMPLE_DISCOVERY  # KICK is inside the discovery window
+    # re-lock: no duplicate
+    T.lock_game(data, KEY, g, now=KICK - timedelta(hours=1), prev_lines=prev)
+    assert sum(p["modelVersion"] == "jump" for p in data["picks"].values()) == 1
+    # a small move (74.5 / 65.5 < 1.25) is not a bet; nor is anything without prev_lines
+    d2 = _empty()
+    T.lock_game(d2, KEY, g, now=KICK - timedelta(hours=2),
+                prev_lines=T.prev_line_index({"games": {"a": _prev_game(65.5)}}))
+    d3 = _empty()
+    T.lock_game(d3, KEY, g, now=KICK - timedelta(hours=2))
+    assert not any(p["modelVersion"] == "jump" for d in (d2, d3) for p in d["picks"].values())
+
+
+def test_jump_is_verified_after_discovery_one_bet_per_player_and_ignores_future_and_old_seasons():
+    late = T.JUMP_DISCOVERY_END + timedelta(days=5)
+    g = _game(pre_at=late - timedelta(hours=20))
+    g["kickoff"] = _iso(late)
+    g["pre"]["meta"].update({"kickoff": _iso(late), "cutoffPolicy": "v6-pit"})
+    rec = {**g["pre"]["meta"]["v6Rows"][1], "stat": "receiving_yards", "line": 30.5, "projection": 25.0}
+    g["pre"]["meta"]["v6Rows"].append(rec)
+    led = {"games": {
+        "a": _prev_game(50.5), "b": _prev_game(20.5, stat="receiving_yards"),
+        # a later game and a previous-season game must never be the reference line
+        "future": {**_prev_game(10.5), "kickoff": _iso(late + timedelta(days=7))},
+        "old": {**_prev_game(5.5, player="Jared Goff", stat="receiving_yards"),
+                "kickoff": _iso(KICK - timedelta(days=400))},
+    }}
+    data = _empty()
+    T.lock_game(data, KEY, g, now=late - timedelta(hours=2), prev_lines=T.prev_line_index(led))
+    jumps = [p for p in data["picks"].values() if p["modelVersion"] == "jump"]
+    assert len(jumps) == 1 and jumps[0]["stat"] == "receiving_yards"   # priority: rec yds over rush yds
+    assert jumps[0]["integrity"] == T.INTEGRITY_VERIFIED
+    assert jumps[0]["confidence"]["prevLine"] == 20.5

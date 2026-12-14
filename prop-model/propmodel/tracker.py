@@ -105,6 +105,18 @@ VERIFIED_POLICIES = frozenset({CUTOFF_POLICY, "v6-pit"})
 INTEGRITY_VERIFIED = "verified"
 INTEGRITY_PRE_FIX = "unverified_pre_cutoff_fix"
 
+# Shadow policy "jump" (2026-12 research, prop-model/docs/EDGE_RESEARCH_2026-12.md):
+# bet the UNDER when DraftKings posts a line at least JUMP_RATIO x the same
+# player's closing line for that stat in his most recent listed game. Found
+# post hoc on weeks 6-14 (+13 % ROI, n=268, did not replicate in the NBA), so
+# it is a HYPOTHESIS: everything up to JUMP_DISCOVERY_END is in-sample and the
+# rule (ratio, stats, one bet per player-game) is frozen here.
+JUMP_VERSION = "jump"
+JUMP_RATIO = 1.25
+JUMP_STATS = ("receiving_yards", "rushing_yards", "receptions")  # priority order
+JUMP_DISCOVERY_END = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+INTEGRITY_IN_SAMPLE_DISCOVERY = "in_sample_discovery"
+
 V3_HEADLINE_COUNT = 3  # the panel's "Best edges" strip shows the top 3
 _DK_RE = re.compile(r"draftkings|(^|\s)dk(\s|$)", re.I)
 _SUFFIX = {"jr", "sr", "ii", "iii", "iv", "v"}
@@ -314,6 +326,57 @@ def resolve_price(game: dict, row: dict, predicted_at: datetime, kickoff: dateti
     return None
 
 
+def prev_line_index(ledger: dict) -> dict:
+    """(norm player, stat) -> [(kickoff, closing DK line), ...] sorted by kickoff.
+
+    Closing line = the game's frozen ``finalLines`` (else its last pre-kickoff
+    capture). Used only by the "jump" shadow policy to find a player's previous
+    posted line; ambiguous markets (several distinct lines) are skipped."""
+    alias = {a: st for st, al in STAT_ALIASES.items() for a in al}
+    out: dict = {}
+    for game in (ledger.get("games") or {}).values():
+        kick = _game_kickoff(game)
+        if kick is None:
+            continue
+        snap = game.get("finalLines")
+        if not snap:
+            pre = [(parse_iso(x.get("recordedAt")), x) for x in (game.get("lines") or []) if isinstance(x, dict)]
+            pre = [(t, x) for t, x in pre if t is not None and t < kick]
+            snap = max(pre, key=lambda t: t[0])[1] if pre else None
+        if not snap:
+            continue
+        seen: dict = {}
+        for r in snap.get("lines") or []:
+            if not isinstance(r, dict):
+                continue
+            st = alias.get(str(r.get("stat") or "").lower())
+            pr = _row_price(r) if st else None
+            if pr:
+                seen.setdefault((norm_name(r.get("player")), st), set()).add(pr["line"])
+        for key, lines in seen.items():
+            if len(lines) == 1:
+                out.setdefault(key, []).append((kick, next(iter(lines))))
+    for v in out.values():
+        v.sort(key=lambda t: t[0])
+    return out
+
+
+def _jump_pick(row: dict, price: dict, prev_lines: dict, kickoff: datetime) -> Optional[dict]:
+    """Under when today's line >= JUMP_RATIO x the player's previous closing line."""
+    if row.get("stat") not in JUMP_STATS:
+        return None
+    hist = [ln for k, ln in prev_lines.get((norm_name(row["player"]), row["stat"]), [])
+            if k < kickoff and nfl_season(k) == nfl_season(kickoff)]
+    if not hist or hist[-1] <= 0:
+        return None
+    ratio = price["line"] / hist[-1]
+    if ratio < JUMP_RATIO:
+        return None
+    return {"side": "under", "playable": True, "reasons": [],
+            "confidence": {"rule": "line_jump_under", "prevLine": hist[-1], "ratio": round(ratio, 3)},
+            "rank": ratio, "pWin": None, "ev": None}
+
+
 # ── lock ───────────────────────────────────────────────────────────────────
 
 def _v3_pick(row: dict, price: dict) -> dict:
@@ -390,7 +453,8 @@ def _unders_pick(row: dict, price: dict) -> dict:
 
 def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = None,
               week: Optional[int] = None, event_id: Optional[str] = None,
-              origin: str = "live", stake: float = DEFAULT_STAKE) -> dict:
+              origin: str = "live", stake: float = DEFAULT_STAKE,
+              prev_lines: Optional[dict] = None) -> dict:
     """Create tracker picks for one ledger game. Returns a summary dict."""
     now = now or datetime.now(timezone.utc)
     kickoff = _game_kickoff(game)
@@ -418,6 +482,13 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     # "unders" is a no-model baseline (bet every priced under) so V7 — which in
     # practice is an under-lean — is always judged against the trivial rule.
     sets = [("v3", v3_rows), ("v6", v6_rows), ("v7", v6_rows), ("unders", v6_rows)]
+    if prev_lines is not None:
+        # Shadow policy: at most one bet per player-game, best JUMP_STATS first.
+        order = {st: i for i, st in enumerate(JUMP_STATS)}
+        sets.append((JUMP_VERSION, sorted((r for r in v6_rows if isinstance(r, dict) and r.get("stat") in order),
+                                          key=lambda r: order[r["stat"]])))
+    jump_players = {norm_name(pk["player"]) for pid_ in data["byGame"].get(game_key, [])
+                    for pk in [data["picks"].get(pid_) or {}] if pk.get("modelVersion") == JUMP_VERSION}
     integrity = INTEGRITY_VERIFIED if meta.get("cutoffPolicy") in VERIFIED_POLICIES else INTEGRITY_PRE_FIX
     teams = sorted([str(game.get("team") or ""), str(game.get("opponent") or "")])
     new_ids: list[str] = []
@@ -433,11 +504,20 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 summary["existing"] += 1
                 continue
             price = resolve_price(game, row, predicted_at, kickoff)
+            if version == JUMP_VERSION:
+                # Only qualifying, priced rows become records (no unpriced stubs).
+                if price is None or norm_name(row["player"]) in jump_players:
+                    continue
+                decided = _jump_pick(row, price, prev_lines, kickoff)
+                if decided is None:
+                    continue
+                jump_players.add(norm_name(row["player"]))
             if price is None and now < kickoff and origin == "live":
                 summary["unpriced"] += 1
                 continue  # a later capture before kickoff may still price it
-            decided = None
-            if price is not None:
+            if version != JUMP_VERSION:
+                decided = None
+            if price is not None and version != JUMP_VERSION:
                 decided = (_v3_pick(row, price) if version == "v3" else
                            _v7_pick(row, price) if version == "v7" else
                            _unders_pick(row, price) if version == "unders" else _v6_pick(row, price))
@@ -446,6 +526,8 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
             pick_integrity = integrity
             if version == "v7" and integrity == INTEGRITY_VERIFIED and kickoff <= _v7_fit_end():
                 pick_integrity = _v7_in_sample()
+            if version == JUMP_VERSION and integrity == INTEGRITY_VERIFIED and kickoff <= JUMP_DISCOVERY_END:
+                pick_integrity = INTEGRITY_IN_SAMPLE_DISCOVERY
             record = {
                 "id": pid, "modelVersion": version, "sport": "NFL",
                 "season": nfl_season(kickoff), "week": week, "weekStart": week_start(kickoff),
@@ -474,7 +556,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
                 "integrity": pick_integrity,
                 "annotations": [] if pick_integrity == INTEGRITY_VERIFIED else [{
                     "at": now.isoformat(timespec="seconds"), "field": "integrity", "to": pick_integrity,
-                    "reason": ("game is inside the V7 calibration fit window (in-sample)"
+                    "reason": ("game is inside the window the rule was discovered on (in-sample)"
+                               if pick_integrity == INTEGRITY_IN_SAMPLE_DISCOVERY else
+                               "game is inside the V7 calibration fit window (in-sample)"
                                if pick_integrity != integrity else
                                "pre-game snapshot predates the leakage-safe cutoff policy "
                                f"({CUTOFF_POLICY}); its projection may include target-week stats")}],
@@ -730,6 +814,7 @@ def run_lock(ledger_file: Optional[Path] = None, tracker_file: Optional[Path] = 
              now: Optional[datetime] = None) -> dict:
     led = read_ledger(ledger_file)
     tpath = Path(tracker_file) if tracker_file else tracker_path()
+    prev = prev_line_index(led)
     with LOCK, _FileLock(tpath):
         data = read_tracker(tpath)
         results = []
@@ -738,7 +823,8 @@ def run_lock(ledger_file: Optional[Path] = None, tracker_file: Optional[Path] = 
             if not game:
                 results.append({"gameKey": key, "skipped": "no_ledger_game"})
                 continue
-            results.append(lock_game(data, key, game, now=now, week=week, event_id=event_id, origin=origin))
+            results.append(lock_game(data, key, game, now=now, week=week, event_id=event_id, origin=origin,
+                                     prev_lines=prev))
         if any(r.get("created") for r in results):
             write_tracker(data, tpath)
     return {"ok": True, "results": results}

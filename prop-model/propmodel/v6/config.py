@@ -50,12 +50,17 @@ class V6Config:
     devig_method: str = "power"
     ev_tie_side: str = "under"         # documented tie-break (see selection.py)
     min_history_games: int = 3
+    # "game_rows" = legacy (frozen artifacts); "injury_report" = fixed teammate-out
+    # share (features._vacated). Switching needs validate + freeze — see REPORT_V6.md.
+    vacated_source: str = "game_rows"
 
     def to_dict(self) -> dict:
         d = asdict(self)
         d["features"] = list(self.features)
         d["stats"] = list(self.stats)
         d["quantiles"] = list(self.quantiles)
+        if d.get("vacated_source") == "game_rows":
+            d.pop("vacated_source")   # default omitted: hashes of the frozen config are unchanged
         return d
 
     def config_hash(self) -> str:
@@ -65,6 +70,8 @@ class V6Config:
     def feature_hash(self) -> str:
         blob = {"builder": FEATURE_BUILDER_VERSION, "features": list(self.features),
                 "injury_policy": self.injury_policy, "depth_lag": self.depth_weekly_lag_hours}
+        if self.vacated_source != "game_rows":
+            blob["vacated_source"] = self.vacated_source
         return hashlib.sha256(json.dumps(blob, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -90,4 +97,6 @@ def load_config(raw: dict | None) -> V6Config:
             raise ValueError(f"unknown V6 features: {', '.join(unknown)}")
     if upd.get("injury_policy", cfg.injury_policy) not in ("kickoff_minus_2h", "friday_1600_et"):
         raise ValueError("injury_policy must be kickoff_minus_2h or friday_1600_et")
+    if upd.get("vacated_source", cfg.vacated_source) not in ("game_rows", "injury_report"):
+        raise ValueError("vacated_source must be game_rows or injury_report")
     return replace(cfg, **upd)

@@ -122,3 +122,58 @@ def test_canceled_game_voids():
     N.lock_game(data, KEY, _game(), _frame(), origin="backfill", now=KICK + timedelta(days=1))
     N.settle_game(data, KEY, None, now=KICK + timedelta(hours=6), game_status="canceled")
     assert {p["status"] for p in data["picks"].values()} == {"void"}
+
+
+# ── shadow policies ────────────────────────────────────────────────────────
+
+def _ast_game(at=None):
+    at = at or KICK - timedelta(hours=1)
+    return {"kickoff": KICK.isoformat(), "live": [], "lines": [{"recordedAt": at.isoformat(), "lines": [
+        {"player": "BOS Player0", "stat": "assists", "line": 3.5, "book": "DraftKings", "over": -110, "under": -110},
+        {"player": "BOS Player0", "stat": "points", "line": 19.5, "book": "DraftKings", "over": -115, "under": -105},
+        {"player": "NYK Player1", "stat": "threes", "line": 1.5, "book": "DraftKings", "over": 120, "under": -150},
+    ]}]}
+
+
+def test_assists_shadow_pick_is_locked_alongside_and_follows_the_frozen_stack():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    N.lock_game(data, KEY, _ast_game(), _frame(), origin="backfill", now=KICK + timedelta(days=1))
+    ast = [N.expand_pick(data, k) for k, p in data["picks"].items() if p["v"] == "nba-ast"]
+    assert len(ast) == 1 and ast[0]["stat"] == "assists" and ast[0]["integrity"] == "verified"
+    # frozen rule: stacked probability, higher-EV side, playable only at EV >= 4%
+    sel = N.select_assists(0.80, 0.0, -110, -110)
+    assert sel["side"] == "over" and 0.5 < sel["pWin"] < 0.80      # shrunk hard toward the price
+    assert N.select_assists(0.5, 0.0, -110, -110)["playable"] is False
+    assert N.select_assists(0.5, 0.0, None, -110) is None
+    # the summary of the standard versions is not polluted by shadow picks
+    assert {p["v"] for p in data["picks"].values()} == {"nba-v1", "nba-v2", "nba-ast"}
+
+
+def test_late_starter_lock_needs_lineups_window_fresh_prices_and_a_model_bench_player():
+    frame = _frame()
+    # NYK Player1 has come off the bench all season; tonight he is a confirmed starter
+    frame.loc[(frame.player_id == "NYK1") & (frame.game_id != "gT"), ["starter", "minutes"]] = [False, 14.0]
+    now = KICK - timedelta(minutes=30)
+    game = _ast_game(at=now - timedelta(minutes=5))
+    starters = {"NYK1", "BOS0"}
+
+    def run(**kw):
+        d = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+        args = {"starters": starters, "now": now, **kw}
+        return d, N.lock_late(d, KEY, kw.pop("game", game) if "game" in kw else game, frame,
+                              args["starters"], now=args["now"])
+
+    assert run(starters=None)[1]["skipped"] == "lineups_not_posted"
+    assert run(now=KICK - timedelta(hours=2))[1]["skipped"] == "too_early"
+    assert run(now=KICK + timedelta(minutes=1))[1]["skipped"] == "after_tipoff"
+    d = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    assert N.lock_late(d, KEY, _ast_game(at=now - timedelta(hours=1)), frame, starters, now=now)["skipped"] == "no_fresh_prices"
+
+    data, s = run()
+    assert s["created"] == 1                       # BOS0 is a regular starter: not a promotion
+    p = N.expand_pick(data, next(iter(data["picks"])))
+    assert (p["modelVersion"], p["player"], p["stat"], p["side"], p["odds"]) == ("nba-starter", "NYK Player1", "threes", "over", 120)
+    assert p["oddsAt"] < p["kickoff"] and p["predictionAt"] < p["kickoff"]
+    assert N.lock_late(data, KEY, game, frame, starters, now=now)["existing"] == 1
+    N.settle_game(data, KEY, frame, now=KICK + timedelta(hours=6))
+    assert next(iter(data["picks"].values()))["status"] == "won"   # 2 threes > 1.5

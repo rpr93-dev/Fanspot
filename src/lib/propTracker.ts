@@ -194,6 +194,7 @@ export const TRACKER_SPORTS: Record<TrackerSport, {
       { v: 'v7', label: 'V7 (standard)', title: 'Market-calibrated V6: corrects V6\'s over-lean, so in practice it mostly bets unders. Only games after Nov 30 2026 are an out-of-sample test.' },
       { v: 'v6', label: 'V6', title: 'Raw V6 probabilities, every priced pick played' },
       { v: 'unders', label: 'All unders (baseline)', title: 'No model: every priced under at the locked price. V7 has to beat this to count as better.' },
+      { v: 'jump', label: 'Line jump (test)', title: 'Unproven hypothesis under test, not a model: under when DraftKings posts a line at least 25% above the player\'s previous closing line (rec yds / rush yds / receptions, one bet per player-game). Games through Dec 14 2026 are the sample it was found on and are excluded from verified totals.' },
       { v: 'v3', label: 'V3 (TD)', title: 'Legacy engine (touchdown markets)' },
     ],
     defaultVersion: 'v7',
@@ -204,6 +205,8 @@ export const TRACKER_SPORTS: Record<TrackerSport, {
     versions: [
       { v: 'nba-v2', label: 'V2 (standard)', title: 'Player-specific priors + longer rate memory, market-anchored selection with an EV gate' },
       { v: 'nba-v1', label: 'V1', title: 'Original minutes x rate model, every priced pick played' },
+      { v: 'nba-ast', label: 'Assists (test)', title: 'Unproven hypothesis under test: assists only, the V1 probability blended with the DraftKings price by a frozen formula, played at EV >= 4%. Only games after Dec 14 2026 count as verified.' },
+      { v: 'nba-starter', label: 'New starters (test)', title: 'Unproven hypothesis under test: over on points / threes for a player confirmed in tonight\'s starting five whom the model still treats as a bench player, at a price captured after lineups post (within 60 min of tip). Empty until lineups are available that early.' },
     ],
     defaultVersion: 'nba-v2',
     stats: ['points', 'rebounds', 'assists', 'threes'],

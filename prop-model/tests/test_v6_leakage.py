@@ -59,9 +59,10 @@ def synth(n_weeks: int = 10, seed: int = 0) -> dict:
             "player_pbp": pd.DataFrame(pp)}
 
 
-def target_row(frames, player="AAA-WR", week=8, stat="receiving_yards"):
-    t = build_table(frames, V6Config())
-    m = matrix(t, stat, V6Config())
+def target_row(frames, player="AAA-WR", week=8, stat="receiving_yards", cfg=None):
+    cfg = cfg or V6Config()
+    t = build_table(frames, cfg)
+    m = matrix(t, stat, cfg)
     r = m[(m.player_id == player) & (m.week == week)]
     return r.iloc[0]
 
@@ -146,3 +147,51 @@ def test_injury_report_after_as_of_is_not_admitted():
     t2 = build_table(fr2, V6Config(), targets=early)
     r2 = t2[(t2.player_id == "AAA-WR") & (t2.week == 6)].iloc[0]
     assert r2["injury_missing"] == 1 and r2["injury_status"] == 0
+
+
+def _wr_out(frames, weeks, status="Out"):
+    """AAA-WR sits out ``weeks``: on the report, and (like a real inactive) no stats/snap row."""
+    f = {k: v.copy() for k, v in frames.items()}
+    gids = set(f["stats"][f["stats"].week.isin(weeks)]["game_id"])
+    f["stats"] = f["stats"][~(f["stats"].week.isin(weeks) & (f["stats"].player_id == "AAA-WR"))]
+    f["snaps"] = f["snaps"][~(f["snaps"].game_id.isin(gids) & (f["snaps"].gsis_id == "AAA-WR"))]
+    f["injuries"] = pd.concat([f["injuries"], pd.DataFrame([
+        {"season": 2025, "week": w, "gsis_id": "AAA-WR", "report_status": status,
+         "practice_status": "Did Not Participate In Practice"} for w in weeks])], ignore_index=True)
+    return f
+
+
+def test_teammate_ruled_out_frees_his_target_share_without_leaking():
+    """vacated_source="injury_report": an Out teammate has no row in the game, so his
+    share comes from the report + his last game played. The legacy default (what
+    the frozen models were trained on) never fires for exactly that reason."""
+    base = synth()
+    fr = _wr_out(base, [8])
+    cfg = V6Config(vacated_source="injury_report")
+    assert cfg.feature_hash() != V6Config().feature_hash() and V6Config().feature_hash() == "a5b057ce9895"
+    legacy = target_row(fr, player="AAA-RB")
+    assert legacy["target_share_vacated_adj"] == pytest.approx(legacy["target_share_ewm8"])
+    rb = lambda frames, wk=8: target_row(frames, player="AAA-RB", week=wk, cfg=cfg)  # noqa: E731
+    r = rb(fr)
+    assert r["target_share_vacated_adj"] > r["target_share_ewm8"] * 1.5      # the WR owned ~70 % of targets
+    r7 = rb(fr, 7)
+    assert r7["target_share_vacated_adj"] == pytest.approx(r7["target_share_ewm8"])   # he played week 7
+    other = target_row(fr, player="BBB-RB", week=8, cfg=cfg)
+    assert other["target_share_vacated_adj"] == pytest.approx(other["target_share_ewm8"])  # other team untouched
+    # no leakage: the target game's and later games' stats cannot move the feature
+    np.testing.assert_array_equal(feats(r), feats(rb(_mutate(fr, 8, "targets", 40, player="AAA-RB"))))
+    np.testing.assert_array_equal(feats(r), feats(rb(_mutate(fr, 9, "targets", 40))))
+    # ...but the absent player's earlier games do
+    assert rb(_mutate(fr, 7, "targets", 1))["_vacated"] < r["_vacated"]
+    # Questionable frees nothing; a long absence is already in the teammates' own shares
+    q = rb(_wr_out(base, [8], status="Questionable"))
+    assert q["target_share_vacated_adj"] == pytest.approx(q["target_share_ewm8"])
+    long_out = rb(_wr_out(base, [3, 4, 5, 6, 7, 8]))
+    assert long_out["target_share_vacated_adj"] == pytest.approx(long_out["target_share_ewm8"])
+    # a report that is not public at the prediction time is not used
+    tgt = pd.DataFrame([{"player_id": "AAA-RB", "game_id": fr["stats"].query("week == 8 and team == 'AAA'").game_id.iloc[0],
+                         "team": "AAA", "season": 2025, "week": 8, "as_of_utc": pd.Timestamp("2025-10-20T12:00:00Z")}])
+    fr2 = {k: (v[v.week != 8] if k == "stats" else v) for k, v in fr.items()}
+    early = build_table(fr2, cfg, targets=tgt)
+    e = early[(early.player_id == "AAA-RB") & (early.week == 8)].iloc[0]
+    assert e["target_share_vacated_adj"] == pytest.approx(e["target_share_ewm8"])
