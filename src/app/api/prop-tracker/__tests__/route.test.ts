@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const cliCalls: string[][] = []
 let trackerJson = ''
+let nbaGz: Buffer = Buffer.alloc(0)
 
 vi.mock('@/lib/propModel', () => ({
   MODEL_DIR: '/fake/prop-model',
@@ -14,7 +15,7 @@ vi.mock('@/lib/propModel', () => ({
 vi.mock('fs/promises', () => {
   const api = {
     stat: async () => ({ mtimeMs: trackerJson.length }),
-    readFile: async () => trackerJson,
+    readFile: async (p: string) => (String(p).endsWith('.gz') ? nbaGz : trackerJson),
     access: async () => undefined,
   }
   return { default: api, ...api }
@@ -107,7 +108,36 @@ describe('/api/prop-tracker', () => {
       body: JSON.stringify({ action: 'lock', team: 'GB', opponent: 'DET', eventDate: '20261129', week: 12, picks: [{ side: 'over' }] }),
     }))
     expect(res.status).toBe(200)
-    expect(cliCalls[0]).toEqual(['prop-model-tracker.py', 'lock', '--game', '20261129|DET|GB', '--week', '12'])
+    expect(cliCalls[0]).toEqual(['prop-model-tracker.py', 'lock', '--game', '20261129|DET|GB', '--sport', 'nfl', '--week', '12'])
+  })
+
+  it('NBA: reads the compact gzip store and expands it to the shared pick shape', async () => {
+    const { gzipSync } = await import('zlib')
+    nbaGz = gzipSync(JSON.stringify({
+      version: 2, sport: 'NBA',
+      games: { '20270114|BOS|NYK': { kickoff: '2027-01-15T00:30:00+00:00', teams: ['BOS', 'NYK'], origin: 'backfill',
+        predictionAt: '2027-01-14T23:30:00+00:00', oddsAt: '2027-01-14T23:30:00+00:00', lockedAt: 'x' } },
+      picks: {
+        p1: { v: 'nba-v2', g: '20270114|BOS|NYK', player: 'A', pid: '1', team: 'BOS', stat: 'points', proj: 21.2,
+          side: 'under', line: 22.5, odds: -110, ev: 0.03, pw: 0.54, status: 'won', actual: 18 },
+        p2: { v: 'nba-v2', g: '20270114|BOS|NYK', player: 'B', pid: '2', team: 'NYK', stat: 'threes', proj: 2.1,
+          side: 'over', line: 1.5, odds: 120, ev: 0.0, pw: 0.45, status: 'lost', actual: 1, bad: ['below_ev_threshold'] },
+        p3: { v: 'nba-v1', g: '20270114|BOS|NYK', player: 'B', pid: '2', team: 'NYK', stat: 'threes', proj: 2.3,
+          side: 'over', line: 1.5, odds: 120, ev: 0.1, pw: 0.5, status: 'won', actual: 2 },
+      },
+      byGame: {}, log: [],
+    }))
+    const { GET, __clearTrackerMemo } = await import('../route')
+    __clearTrackerMemo()
+    const j = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&scope=all'))).json()
+    expect(j.sport).toBe('nba')
+    expect(j.filter.version).toBe('nba-v2')
+    expect(j.summary.wins).toBe(1) // p2 is not playable
+    expect(j.history.rows[0]).toMatchObject({ player: 'A', stat: 'points', season: 2027, weekStart: '2027-01-11', origin: 'backfill' })
+    const v1 = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v1&scope=all'))).json()
+    expect(v1.summary.net).toBe(120)
+    const bad = await GET(new Request('http://x/api/prop-tracker?sport=nba&version=v6'))
+    expect(bad.status).toBe(400)
   })
 
   it('POST rejects bad actions and keys', async () => {

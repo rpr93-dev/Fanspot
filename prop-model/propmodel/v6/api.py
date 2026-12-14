@@ -154,6 +154,14 @@ def project_batch(targets: list[V6Target], cfg: V6Config | None = None, frames: 
                              "p_cal": None, "calibration_version": None}
             res["selection"] = {k: sel.get(k) for k in ("side", "odds", "ev", "ev_cal", "break_even", "edge_mean",
                                                        "edge_median", "playable", "reasons")}
+            # V7 (the standard pick): same distribution, market-anchored calibration + EV gate.
+            from .. import v7
+            s7 = v7.select(pl["over"], pl["push"], t.over_odds, t.under_odds)
+            if s7 is not None:
+                res["selection_v7"] = {"side": s7["side"], "odds": t.over_odds if s7["side"] == "over" else t.under_odds,
+                                       "ev": round(s7["ev"], 6), "p_cal_over": round(s7["p_cal_over"], 6),
+                                       "playable": s7["playable"], "reasons": s7["reasons"],
+                                       "calibration_version": v7.CAL_VERSION}
         out.append(res)
     return out
 

@@ -116,6 +116,30 @@ class NBAWeights:
     })
     dispersion_shrink_games: float = 12.0
     stale_days: int = 45
+    # ── v2 knobs (defaults = v1 behaviour; NBA_V2_WEIGHTS turns them on) ──
+    # Player-specific rate prior: the player's own per-minute rate from strictly
+    # earlier seasons (shrunk to the position prior) replaces the position prior.
+    player_prior: bool = False
+    player_prior_group_minutes: float = 300.0
+    # Per-stat multiplier on the fitted NB dispersion (likelihood-tuned).
+    phi_mult: dict = field(default_factory=lambda: {"points": 1.0, "rebounds": 1.0, "assists": 1.0, "threes": 1.0})
+    # Return-from-absence minutes ramp: first games back after >= ramp_gap_days
+    # without playing (injury / rest) get minutes x ramp[i].
+    ramp_gap_days: int = 0
+    ramp: tuple = (0.88, 0.94, 0.97)
+
+
+# NBA v1 = the original knobs; v2 = walk-forward-validated upgrades (see
+# eval_nba.py / docs/nba/V2.md): player-specific prior-season rate prior,
+# longer rate memory (half-life 25 over 60 games), faster minutes memory
+# (half-life 3). Tuned on 2025-26, confirmed on the untouched 2026-27 season.
+NBA_V1_WEIGHTS = NBAWeights()
+NBA_V2_WEIGHTS = NBAWeights(
+    player_prior=True, player_prior_group_minutes=150.0,
+    rate_halflife=25.0, rate_window=60, minutes_halflife=3.0,
+)
+NBA_MODEL_VERSION = "nba-v2"
+NBA_VERSIONS = {"nba-v1": NBA_V1_WEIGHTS, "nba-v2": NBA_V2_WEIGHTS}
 
 
 # ── distribution ────────────────────────────────────────────────────────────
@@ -457,11 +481,32 @@ def project_nba(
             b2b = w.b2b_starter if mp["is_starter"] else w.b2b_other
             warnings.append(f"back_to_back: {team} played {(event_date - timedelta(days=1)).isoformat()} (minutes x{b2b:.2f})")
     pre = w.preseason_minutes if preseason else 1.0
+    ramp = 1.0
+    if w.ramp_gap_days and event_date is not None and not preseason:
+        dates = played["game_date"].dt.date.tolist()  # newest first
+        back = None  # games played since the latest long absence
+        if dates and (event_date - dates[0]).days >= w.ramp_gap_days:
+            back = 0
+        else:
+            for i in range(min(len(w.ramp) - 1, len(dates) - 1)):
+                if (dates[i] - dates[i + 1]).days >= w.ramp_gap_days:
+                    back = i + 1
+                    break
+        if back is not None and back < len(w.ramp):
+            ramp = float(w.ramp[back])
+            warnings.append(f"return_from_absence: game {back + 1} back (minutes x{ramp:.2f})")
+    pre = pre * ramp
     minutes_proj = base_min * role_factor * blow * b2b * pre
 
     # 2. rate
     group = _pos_group(played.iloc[0]["position"])
     prior = ctx.rate_prior(col, group)
+    if w.player_prior and prior is not None and event_season is not None:
+        prev = played[played["season"] < event_season]
+        pm_ = float(prev["minutes"].sum()) if len(prev) else 0.0
+        if pm_ > 0:
+            k = w.player_prior_group_minutes
+            prior = (float(prev[col].sum()) + k * prior) / (pm_ + k)
     rp = project_rate(played, col, prior, float(w.rate_prior_minutes.get(spec.key, 150.0)), event_season, w)
     rate = rp["rate"]
 
@@ -495,7 +540,7 @@ def project_nba(
     k = w.dispersion_shrink_games
     phi_raw = rp["phi_raw"]
     phi = ((rp["n"] * phi_raw + k * phi0) / (rp["n"] + k)) if phi_raw is not None else phi0
-    phi = float(min(6.0, max(1.0, phi)))
+    phi = float(min(6.0, max(1.0, phi * float(w.phi_mult.get(spec.key, 1.0)))))
     var = mean * phi + (mean * rp["rel_se"]) ** 2
     if preseason:
         var += (mean * 0.25) ** 2  # preseason minutes are a coin-flip

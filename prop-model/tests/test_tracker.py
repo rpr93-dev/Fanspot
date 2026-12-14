@@ -76,12 +76,40 @@ def test_lock_creates_versioned_picks_and_skips_untracked_stats():
     data = _empty()
     s = T.lock_game(data, KEY, _game(), now=KICK - timedelta(hours=2))
     picks = list(data["picks"].values())
-    assert s["created"] == 4  # 2 tracked rows x 2 versions; the anytime-TD row is excluded
-    assert {p["modelVersion"] for p in picks} == {"v3", "v6"}
+    assert s["created"] == 8  # 2 tracked rows x 4 versions (v3, v6, v7, unders baseline); the anytime-TD row is excluded
+    assert {p["modelVersion"] for p in picks} == {"v3", "v6", "v7", "unders"}
     assert all(p["stat"] in T.TRACKED_STATS for p in picks)
     goff3 = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert goff3["side"] == "over" and goff3["odds"] == -115 and goff3["oddsSource"] == "snapshot_row"
     assert goff3["predictionAt"] < goff3["kickoff"]
+
+
+def test_lock_uses_nested_v6_payload_and_does_not_label_v6_rows_v3():
+    """The API writes V6 rows into both pre.rows and meta.v6Rows. The tracker
+    must keep them on the V6 set (and read the nested v6.quantiles payload),
+    not create duplicate picks labelled v3."""
+    data = _empty()
+    g = _game()
+    # Full model-table shape: V6 rows carry model_version and a nested v6 blob.
+    for row in g["pre"]["rows"][:2]:
+        row["model_version"] = "v6"
+        row["v6"] = {"quantiles": {
+            "0.05": row["projection"] - 100, "0.10": row["projection"] - 80,
+            "0.25": row["projection"] - 40, "0.50": row["projection"],
+            "0.75": row["projection"] + 40, "0.90": row["projection"] + 80,
+            "0.95": row["projection"] + 100,
+        }}
+    g["pre"]["meta"]["v6Rows"] = [
+        {**r, "v6": {"quantiles": r.pop("quantiles")}}
+        for r in g["pre"]["meta"]["v6Rows"]
+    ]
+
+    s = T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
+    picks = list(data["picks"].values())
+    assert s["created"] == 6  # v6 + v7 + unders baseline on the same rows
+    assert {p["modelVersion"] for p in picks} == {"v6", "v7", "unders"}
+    assert T.pick_id("v3", KEY, "Jared Goff", "passing_yards") not in data["picks"]
+    assert T.pick_id("v6", KEY, "Jared Goff", "passing_yards") in data["picks"]
 
 
 def test_lock_is_idempotent_and_never_rewrites():
@@ -92,7 +120,7 @@ def test_lock_is_idempotent_and_never_rewrites():
     g2 = _game()
     g2["pre"]["rows"][0].update({"projection": 200.0, "line": 260.5, "over": 120, "under": -140})
     s = T.lock_game(data, KEY, g2, now=KICK - timedelta(hours=1))
-    assert s["created"] == 0 and s["existing"] == 4
+    assert s["created"] == 0 and s["existing"] == 8
     assert json.dumps(data["picks"], sort_keys=True) == before
 
 
@@ -168,7 +196,7 @@ def test_settle_win_loss_and_idempotent():
     r1 = T.settle_game(data, KEY, g, now=now)
     snap = json.dumps(data["picks"], sort_keys=True)
     r2 = T.settle_game(data, KEY, g, now=now + timedelta(hours=1))
-    assert r1["changed"] == 4 and r2["changed"] == 0
+    assert r1["changed"] == 8 and r2["changed"] == 0
     assert json.dumps(data["picks"], sort_keys=True) == snap
     goff = data["picks"][T.pick_id("v3", KEY, "Jared Goff", "passing_yards")]
     assert goff["status"] == "won" and T.pick_profit(goff) == pytest.approx(86.96, abs=0.01)
@@ -242,7 +270,7 @@ def test_run_lock_and_settle_file_roundtrip(tmp_path: Path):
     g = _game()
     ledger.write_text(json.dumps({"version": 1, "games": {KEY: g}}))
     out = T.run_lock(ledger, tracker, now=KICK - timedelta(hours=1))
-    assert out["results"][0]["created"] == 4
+    assert out["results"][0]["created"] == 8
     out2 = T.run_lock(ledger, tracker, now=KICK - timedelta(minutes=30))
     assert out2["results"][0]["created"] == 0
     _final(g, {"Jared Goff": {"passing_yards": 200}, "Jahmyr Gibbs": {"rushing_yards": 90}})
@@ -271,7 +299,9 @@ def test_pre_fix_snapshot_is_flagged_not_dropped_and_verified_when_marked():
     g["pre"]["meta"]["cutoffPolicy"] = T.CUTOFF_POLICY
     d2 = _empty()
     T.lock_game(d2, KEY, g, now=KICK - timedelta(hours=2))
-    assert {p["integrity"] for p in d2["picks"].values()} == {T.INTEGRITY_VERIFIED}
+    assert {p["integrity"] for p in d2["picks"].values() if p["modelVersion"] != "v7"} == {T.INTEGRITY_VERIFIED}
+    # KICK is inside the V7 calibration fit window: in-sample, never "verified".
+    assert {p["integrity"] for p in d2["picks"].values() if p["modelVersion"] == "v7"} == {"in_sample_calibration"}
 
 
 def test_audit_annotates_legacy_picks_once_without_touching_locked_fields():
@@ -279,7 +309,7 @@ def test_audit_annotates_legacy_picks_once_without_touching_locked_fields():
     for p in data["picks"].values():
         p.pop("integrity"); p.pop("annotations")
     locked = {pid: {k: p.get(k) for k in T.LOCKED_FIELDS} for pid, p in data["picks"].items()}
-    assert T.audit_integrity(data)["annotated"] == 4
+    assert T.audit_integrity(data)["annotated"] == 8
     assert T.audit_integrity(data)["annotated"] == 0
     for pid, p in data["picks"].items():
         assert {k: p.get(k) for k in T.LOCKED_FIELDS} == locked[pid]
@@ -307,3 +337,22 @@ def test_v6_rows_are_tracked_as_their_own_version():
     T.lock_game(data, KEY, g, now=KICK - timedelta(hours=2))
     assert T.pick_id("v6", KEY, "Jared Goff", "passing_yards") in data["picks"]
     assert sum(p["modelVersion"] == "v6" for p in data["picks"].values()) == 1
+
+
+def test_v7_is_out_of_sample_after_fit_window_and_anchors_to_market():
+    """V7 re-selects V6 rows; after CAL_FIT_END its picks count as verified,
+    and with a neutral market the calibrated probability barely moves off it."""
+    from propmodel import v7
+    late = KICK + timedelta(days=14)
+    g = _game(pre_at=late - timedelta(hours=20))
+    g["kickoff"] = _iso(late)
+    g["pre"]["meta"]["kickoff"] = _iso(late)
+    g["pre"]["meta"]["cutoffPolicy"] = "v6-pit"
+    data = T.read_tracker(Path("/nonexistent"))
+    T.lock_game(data, KEY, g, now=late - timedelta(hours=2))
+    v7_picks = [p for p in data["picks"].values() if p["modelVersion"] == "v7"]
+    assert v7_picks and all(p["integrity"] == T.INTEGRITY_VERIFIED for p in v7_picks)
+    # model 0.9 over vs a 50/50 market => calibrated stays near the market's side of 0.5
+    assert 0.44 < v7.calibrated_over(0.9, 0.5) < 0.52
+    # the frozen intercept is the measured under-lean: a coin-flip at -110/-110 leans under
+    assert v7.select(0.5, 0.0, -110, -110)["side"] == "under"

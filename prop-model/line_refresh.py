@@ -30,6 +30,9 @@ import urllib.error
 import urllib.request
 
 SCRAPE_TIMEOUT = 180
+# NBA simulated tracker: lock once the game is this close to tip (lines and
+# injury news have mostly settled; the hourly cadence guarantees one pass).
+NBA_LOCK_WINDOW = dt.timedelta(hours=3)
 GET_TIMEOUT = 60
 
 # The site's /api/dk-props is token-bucketed (30/min + burst) like the scraper
@@ -254,6 +257,18 @@ def main() -> int:
                 raise RuntimeError(f"ledger rejected: {led}")
             print(f"[lines] snapshot {tag}: {len(rows)} lines", flush=True)
             ok += 1
+            kick = dt.datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00")) if g.get("kickoff") else None
+            if g["sport"] == "NBA" and kick is not None and now < kick <= now + NBA_LOCK_WINDOW:
+                # NBA tracker projects every DK-priced player itself from this
+                # capture (no page view needed); idempotent per game/version.
+                try:
+                    tr = post(args.base, "/api/prop-tracker",
+                              {"action": "lock", "sport": "nba", "team": t1, "opponent": t2,
+                               "eventDate": g["date"]}, timeout=180)
+                    made = sum(r.get("created", 0) for r in tr.get("results", []))
+                    print(f"[tracker] nba lock {tag}: {made} new picks", flush=True)
+                except Exception as e:
+                    print(f"[tracker] nba lock {tag} FAILED: {e}", flush=True)
             if g["sport"] == "NFL":
                 # Simulated tracker: lock picks from the stored pre-kickoff
                 # snapshot + this banked capture (idempotent; never re-prices).
@@ -282,6 +297,15 @@ def main() -> int:
         except Exception as e:
             print(f"[lines] finalize {tag} FAILED: {e}", flush=True)
             fail += 1
+        if g["sport"] == "NBA":
+            try:
+                t1, t2 = ledger_pair(g)
+                tr = post(args.base, "/api/prop-tracker", {"action": "settle", "sport": "nba", "team": t1,
+                          "opponent": t2, "eventDate": g["date"]}, timeout=180)
+                ch = sum(r.get("changed", 0) for r in tr.get("results", []))
+                print(f"[tracker] nba settle {tag}: {ch} picks updated", flush=True)
+            except Exception as e:
+                print(f"[tracker] nba settle {tag} FAILED: {e}", flush=True)
         if g["sport"] == "NFL":
             try:
                 t1, t2 = ledger_pair(g)
@@ -299,13 +323,29 @@ def main() -> int:
     # Postponed / canceled NFL games: settle with the game status (canceled =>
     # void; postponed => awaiting verification, never auto-voided).
     for g in voided:
+        if g["sport"] not in ("NFL", "NBA"):
+            continue  # no simulated tracker for NHL/MLB
         try:
             t1, t2 = ledger_pair(g)
             post(args.base, "/api/prop-tracker", {"action": "settle", "team": t1, "opponent": t2,
-                 "eventDate": g["date"], "gameStatus": g["status"]}, timeout=120)
+                 "sport": g["sport"].lower(),
+                 "eventDate": g["date"], "gameStatus": g["status"]}, timeout=180)
             print(f"[tracker] {g['status']} {g['away']}@{g['home']} {g['date']}", flush=True)
         except Exception as e:
             print(f"[tracker] status settle FAILED: {e}", flush=True)
+
+    # Once a day: drop ledger line snapshots nothing reads any more (settled
+    # games > 3 days old keep only their closing + priced captures).
+    if now.hour == 9:
+        import subprocess
+        from pathlib import Path
+        here = Path(__file__).resolve().parent
+        try:
+            r = subprocess.run([sys.executable, str(here / "prop-model-tracker.py"), "compact-ledger"],
+                               capture_output=True, text=True, timeout=600, cwd=str(here))
+            print(f"[ledger] compact: {r.stdout.strip()[-300:]}", flush=True)
+        except Exception as e:
+            print(f"[ledger] compact FAILED: {e}", flush=True)
 
     print(f"[lines] done: {ok} snapshotted, {fail} failed", flush=True)
     return 0 if fail == 0 else 2

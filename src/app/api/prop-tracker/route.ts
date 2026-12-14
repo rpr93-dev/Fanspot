@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import path from 'path'
 import fs from 'fs/promises'
+import { gunzipSync } from 'zlib'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { MODEL_DIR, PYTHON, runModelCli } from '@/lib/propModel'
 import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPick } from '@/lib/propTracker'
@@ -8,7 +9,7 @@ import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPic
 /**
  * Simulated betting tracker (SIMULATION ONLY — no wagering of any kind).
  *
- * GET /api/prop-tracker?version=v3|v4&scope=week|season|all&pool=playable|headline|all
+ * GET /api/prop-tracker?sport=nfl|nba&version=v6|v7|v3|nba-v1|nba-v2&scope=week|season|all&pool=playable|headline|all
  *                      &stat=all|passing_yards|...&side=all|over|under&stake=100
  *                      &weekStart=YYYY-MM-DD&season=2026&offset=0&limit=50
  *   -> { summary, history: { total, offset, rows }, meta }
@@ -21,23 +22,82 @@ import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPic
  *   pick data), so a client cannot inject or alter a pick. Idempotent.
  */
 
-const TRACKER_PATH = path.join(MODEL_DIR, 'tracker', 'tracker.json')
+type Sport = 'nfl' | 'nba'
+/** NFL keeps the original full-record store; NBA uses the compact gzip store
+ *  (prop-model/propmodel/nba/tracker_nba.py) expanded here to the same shape. */
+const TRACKER_PATHS: Record<Sport, string> = {
+  nfl: path.join(MODEL_DIR, 'tracker', 'tracker.json'),
+  nba: path.join(MODEL_DIR, 'tracker', 'tracker-nba.json.gz'),
+}
 const MAX_LIMIT = 200
-const VERSIONS = new Set(['v3', 'v4', 'v5', 'v6'])
-const STATS = new Set(['all', 'passing_yards', 'rushing_yards', 'receiving_yards', 'receptions'])
+const VERSIONS: Record<Sport, Set<string>> = {
+  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders']),
+  nba: new Set(['nba-v1', 'nba-v2']),
+}
+const DEFAULT_VERSION: Record<Sport, string> = { nfl: 'v7', nba: 'nba-v2' }
+const STATS: Record<Sport, Set<string>> = {
+  nfl: new Set(['all', 'passing_yards', 'rushing_yards', 'receiving_yards', 'receptions']),
+  nba: new Set(['all', 'points', 'rebounds', 'assists', 'threes']),
+}
 
-let memo: { mtimeMs: number; picks: TrackerPick[] } | null = null
+const memo: Partial<Record<Sport, { mtimeMs: number; picks: TrackerPick[] }>> = {}
 
 /** Test hook. */
-export function __clearTrackerMemo(): void { memo = null }
+export function __clearTrackerMemo(): void { delete memo.nfl; delete memo.nba }
 
-async function loadPicks(): Promise<TrackerPick[]> {
+/** ET (UTC-5 approx) calendar helpers, mirroring tracker_nba.py. */
+function etDate(iso: string): Date {
+  const d = new Date(new Date(iso).getTime() - 5 * 3600 * 1000)
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
+}
+function nbaWeekStart(iso: string): string {
+  const d = etDate(iso)
+  const back = (d.getUTCDay() + 6) % 7 // Monday-start weeks
+  return new Date(d.getTime() - back * 86400000).toISOString().slice(0, 10)
+}
+function nbaSeason(iso: string): number {
+  const d = etDate(iso)
+  return d.getUTCMonth() >= 7 ? d.getUTCFullYear() + 1 : d.getUTCFullYear()
+}
+
+/** Compact NBA record -> TrackerPick (same fields the NFL store carries). */
+export function expandNbaPicks(raw: any): TrackerPick[] {
+  const games = (raw && typeof raw.games === 'object' && raw.games) || {}
+  const picks = (raw && typeof raw.picks === 'object' && raw.picks) || {}
+  const out: TrackerPick[] = []
+  for (const [id, p] of Object.entries<any>(picks)) {
+    const g = games[p.g] ?? {}
+    const kickoff: string = g.kickoff ?? ''
+    if (!kickoff) continue
+    const st = p.set ?? null
+    out.push({
+      id, modelVersion: p.v, season: nbaSeason(kickoff), week: null, weekStart: nbaWeekStart(kickoff),
+      gameKey: p.g, teams: g.teams, kickoff, player: p.player, team: p.team ?? null, stat: p.stat,
+      projection: Number(p.proj), side: p.side ?? null, line: p.line ?? null, odds: p.odds ?? null,
+      book: 'DraftKings', predictionAt: g.predictionAt ?? kickoff, oddsAt: g.oddsAt ?? null,
+      lockedAt: g.lockedAt ?? kickoff, stake: 100,
+      confidence: { pWin: p.pw ?? null, ev: p.ev ?? null },
+      playable: !p.bad, invalidReasons: Array.isArray(p.bad) ? p.bad : [], headline: false,
+      origin: g.origin ?? 'live', excluded: null, status: p.status, actual: p.actual ?? null,
+      settledAt: null, settlement: st ? { source: st.src ?? null, note: st.note ?? null } : null,
+      integrity: 'verified',
+    })
+  }
+  return out
+}
+
+async function loadPicks(sport: Sport): Promise<TrackerPick[]> {
+  const file = TRACKER_PATHS[sport]
   try {
-    const st = await fs.stat(TRACKER_PATH)
-    if (memo && memo.mtimeMs === st.mtimeMs) return memo.picks
-    const raw = JSON.parse(await fs.readFile(TRACKER_PATH, 'utf-8'))
-    const picks = raw && typeof raw.picks === 'object' ? (Object.values(raw.picks) as TrackerPick[]) : []
-    memo = { mtimeMs: st.mtimeMs, picks }
+    const st = await fs.stat(file)
+    const m = memo[sport]
+    if (m && m.mtimeMs === st.mtimeMs) return m.picks
+    const buf = await fs.readFile(file)
+    const raw = JSON.parse((file.endsWith('.gz') ? gunzipSync(buf) : buf).toString('utf-8'))
+    const picks = sport === 'nba'
+      ? expandNbaPicks(raw)
+      : raw && typeof raw.picks === 'object' ? (Object.values(raw.picks) as TrackerPick[]) : []
+    memo[sport] = { mtimeMs: st.mtimeMs, picks }
     return picks
   } catch {
     return []
@@ -55,14 +115,17 @@ function keyOf(team: unknown, opponent: unknown, eventDate: unknown): string | n
 
 export async function GET(request: Request) {
   const sp = new URL(request.url).searchParams
-  const version = sp.get('version') ?? 'v3'
-  if (!VERSIONS.has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: 'version must be v3, v4, v5 or v6' }, { status: 400 })
+  const sportRaw = (sp.get('sport') ?? 'nfl').toLowerCase()
+  if (sportRaw !== 'nfl' && sportRaw !== 'nba') return NextResponse.json({ error: 'BAD_SPORT', message: 'sport must be nfl or nba' }, { status: 400 })
+  const sport = sportRaw as Sport
+  const version = sp.get('version') ?? DEFAULT_VERSION[sport]
+  if (!VERSIONS[sport].has(version)) return NextResponse.json({ error: 'BAD_VERSION', message: `version must be one of ${Array.from(VERSIONS[sport]).join(', ')}` }, { status: 400 })
   const scope = (sp.get('scope') ?? 'season') as TrackerFilter['scope']
   if (!['week', 'season', 'all'].includes(scope)) return NextResponse.json({ error: 'BAD_SCOPE', message: 'scope must be week, season or all' }, { status: 400 })
   const pool = (sp.get('pool') ?? 'playable') as TrackerFilter['pool']
   if (!['playable', 'headline', 'all'].includes(pool)) return NextResponse.json({ error: 'BAD_POOL', message: 'pool must be playable, headline or all' }, { status: 400 })
   const stat = sp.get('stat') ?? 'all'
-  if (!STATS.has(stat)) return NextResponse.json({ error: 'BAD_STAT', message: 'unsupported stat' }, { status: 400 })
+  if (!STATS[sport].has(stat)) return NextResponse.json({ error: 'BAD_STAT', message: 'unsupported stat' }, { status: 400 })
   const side = (sp.get('side') ?? 'all') as TrackerFilter['side']
   if (!['all', 'over', 'under'].includes(side ?? '')) return NextResponse.json({ error: 'BAD_SIDE', message: 'side must be all, over or under' }, { status: 400 })
   const stake = Number(sp.get('stake') ?? 100)
@@ -70,7 +133,7 @@ export async function GET(request: Request) {
   const offset = Math.max(0, Math.floor(Number(sp.get('offset') ?? 0)) || 0)
   const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(Number(sp.get('limit') ?? 50)) || 50))
 
-  const all = await loadPicks()
+  const all = await loadPicks(sport)
   const versionPicks = all.filter((p) => p.modelVersion === version)
   const latest = latestWeek(versionPicks)
   const weekStart = sp.get('weekStart') && /^\d{4}-\d{2}-\d{2}$/.test(sp.get('weekStart')!) ? sp.get('weekStart')! : latest.weekStart ?? undefined
@@ -88,6 +151,7 @@ export async function GET(request: Request) {
   const sorted = [...rows].sort((a, b) => (a.kickoff < b.kickoff ? 1 : a.kickoff > b.kickoff ? -1 : a.player.localeCompare(b.player)))
   return NextResponse.json({
     simulation: true,
+    sport,
     filter: { ...filter, stake },
     summary,
     history: { total: sorted.length, offset, rows: sorted.slice(offset, offset + limit) },
@@ -124,7 +188,8 @@ export async function POST(request: Request) {
   }
   const key = keyOf(body?.team, body?.opponent, body?.eventDate)
   if (!key) return NextResponse.json({ error: 'BAD_GAME', message: 'team, opponent (1-4 letters) and eventDate (YYYYMMDD) required' }, { status: 400 })
-  const args = ['prop-model-tracker.py', action, '--game', key]
+  const sport: Sport = String(body?.sport ?? 'nfl').toLowerCase() === 'nba' ? 'nba' : 'nfl'
+  const args = ['prop-model-tracker.py', action, '--game', key, '--sport', sport]
   if (action === 'lock') {
     const week = Number(body?.week)
     if (Number.isInteger(week) && week >= 1 && week <= 23) args.push('--week', String(week))
@@ -142,7 +207,7 @@ export async function POST(request: Request) {
     const { stdout } = await runModelCli(args)
     const result = JSON.parse(stdout)
     if (!result?.ok) throw new Error('tracker CLI rejected the request')
-    memo = null
+    delete memo[sport]
     return NextResponse.json({ ok: true, results: result.results ?? [] })
   } catch (err: any) {
     console.error('[prop-tracker] failed:', String(err?.stderr || err?.message || err).slice(-1500))

@@ -655,6 +655,7 @@ export default function NextGamePanel({
         // Scheduled kickoff: the simulated tracker only locks predictions and
         // odds recorded strictly before it.
         kickoff: eventDateIso ?? null,
+        sport: isNbaModel ? 'NBA' : 'NFL',
         ...(v6Rows.length ? { v6Rows } : {}),
         ...(policy ? { cutoffPolicy: policy } : {}),
       }
@@ -1655,7 +1656,7 @@ export default function NextGamePanel({
           is known (or a run is in flight / done) — previously it required
           non-empty ESPN projections, so a slow/failed /api/props hid the whole
           section including the manual Run button. */}
-      {isNfl && !noSnapshot ? <PropTracker version={MODEL_VERSION} teamColor={teamColor} /> : null}
+      {isModelSport && !noSnapshot ? <PropTracker sport={isNfl ? 'nfl' : 'nba'} teamColor={teamColor} /> : null}
 
       {isModelSport && !noSnapshot && (ourProjected.length > 0 || oppProjected.length > 0 || effectiveLineup.length > 0 || modelLoading || (modelResults?.length ?? 0) > 0 || modelError != null || fantasyError != null) && (
         <div className="mt-4">

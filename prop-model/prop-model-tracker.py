@@ -6,6 +6,8 @@
     prop-model-tracker.py backfill            # lock every ledger game from pre-kickoff records only
     prop-model-tracker.py summary  [--version v3|v6]
     prop-model-tracker.py audit               # annotate pre-fix picks (integrity), idempotent
+    prop-model-tracker.py compact-ledger      # drop line snapshots nothing reads (games > 3 days old)
+    prop-model-tracker.py backfill --sport nba  # replay NBA v1+v2 picks from banked pre-tip DK captures
     prop-model-tracker.py resolve  --id PICK --status void|won|lost|push --note TEXT   (manual verification)
 
 Game keys are ledger keys ``YYYYMMDD|TEAM|OPP`` (sorted team pair). All
@@ -28,20 +30,26 @@ from propmodel import tracker as T  # noqa: E402
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["lock", "settle", "backfill", "summary", "resolve", "audit"])
+    ap.add_argument("command", choices=["lock", "settle", "backfill", "summary", "resolve", "audit", "compact-ledger"])
     ap.add_argument("--game", action="append", help="ledger game key (repeatable); default = all")
     ap.add_argument("--week", type=int)
     ap.add_argument("--event-id")
     ap.add_argument("--game-status-json", help="JSON {gameKey: 'canceled'|'postponed'}")
     ap.add_argument("--game-status", choices=["canceled", "postponed"], help="status for the single --game")
-    ap.add_argument("--version", choices=["v3", "v6"])
+    ap.add_argument("--version", choices=["v3", "v6", "v7", "unders"])
     ap.add_argument("--id")
     ap.add_argument("--status", choices=["void", "won", "lost", "push"])
     ap.add_argument("--note")
     ap.add_argument("--ledger", help="ledger.json path (default prop-model/ledger/ledger.json)")
     ap.add_argument("--tracker", help="tracker.json path (default prop-model/tracker/tracker.json)")
     ap.add_argument("--cache-dir", default=str(HERE / "cache"))
+    ap.add_argument("--sport", choices=["nfl", "nba"], default="nfl")
+    ap.add_argument("--no-fetch", action="store_true", help="NBA: read cached box scores only")
     args = ap.parse_args(argv)
+    if args.command == "compact-ledger":
+        return compact_main(args)
+    if args.sport == "nba":
+        return nba_main(args)
     ledger = Path(args.ledger) if args.ledger else None
     tracker = Path(args.tracker) if args.tracker else None
     try:
@@ -92,6 +100,58 @@ def main(argv=None) -> int:
                    "lost": sum(p["status"] == "lost" for p in settled),
                    "push": sum(p["status"] == "push" for p in settled),
                    "net": round(profit, 2), "roi": (profit / staked) if staked else None}
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"ok": False, "error": type(e).__name__, "message": str(e)}))
+        return 1
+    print(json.dumps(out, default=str))
+    return 0
+
+
+def compact_main(args) -> int:
+    """Lock both trackers first (so every pick's capture is known), then compact."""
+    from propmodel import ledger as L
+    from propmodel.ledger_compact import compact, odds_times
+    from propmodel.nba import tracker_nba as N
+    try:
+        lpath = Path(args.ledger) if args.ledger else L.ledger_path()
+        with L.LOCK:
+            data = L.read_ledger(lpath)
+            before = lpath.stat().st_size if lpath.exists() else 0
+            out = compact(data, odds_times(T.read_tracker(Path(args.tracker) if args.tracker else None),
+                                           N.read_tracker(None)))
+            if out["games"]:
+                L.write_ledger(data, lpath)
+        out.update({"ok": True, "bytesBefore": before, "bytesAfter": lpath.stat().st_size if lpath.exists() else 0})
+    except Exception as e:  # noqa: BLE001
+        print(json.dumps({"ok": False, "error": type(e).__name__, "message": str(e)}))
+        return 1
+    print(json.dumps(out))
+    return 0
+
+
+def nba_main(args) -> int:
+    """NBA tracker: picks are projected server-side from banked DK captures."""
+    from propmodel.nba import tracker_nba as N
+    ledger = Path(args.ledger) if args.ledger else None
+    tracker = Path(args.tracker) if args.tracker else None
+    kw = {"cache_dir": Path(args.cache_dir), "fetch": not args.no_fetch}
+    try:
+        if args.command in ("lock", "backfill"):
+            out = N.run_lock(args.game, origin="live" if args.command == "lock" else "backfill",
+                             ledger_file=ledger, tracker_file=tracker, **kw)
+            if args.command == "backfill":
+                out["settle"] = N.run_settle(None, tracker_file=tracker, **kw)["results"]
+        elif args.command == "settle":
+            status = json.loads(Path(args.game_status_json).read_text()) if args.game_status_json else None
+            if args.game_status and args.game and len(args.game) == 1:
+                status = {args.game[0]: args.game_status}
+            out = N.run_settle(args.game, tracker_file=tracker, game_status=status, **kw)
+        elif args.command == "summary":
+            data = N.read_tracker(tracker)
+            out = {"ok": True, **{v: N.summary(data, v) for v in N.VERSIONS}}
+        else:
+            print(f"{args.command} is not supported for --sport nba", file=sys.stderr)
+            return 2
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": type(e).__name__, "message": str(e)}))
         return 1

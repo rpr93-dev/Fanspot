@@ -20,7 +20,7 @@ from ..model import FullProjection
 from ..output import projections_table, write_table
 from ..stats import StatSpec
 from .fetcher import default_nba_seasons, load_nba_frame
-from .model import NBAContext, NBAWeights, get_nba_stat, project_nba, refusal
+from .model import NBA_MODEL_VERSION, NBA_VERSIONS, NBAContext, NBAWeights, get_nba_stat, project_nba, refusal
 from .players import NameIndex, resolve_nba_player
 from .teams import normalize_nba_team
 
@@ -89,7 +89,7 @@ def project_targets(frame, targets: list[dict], lines: dict[str, GameLines], eve
                     cutoff: date | None, preseason: bool, weights: NBAWeights | None = None) -> tuple[list[FullProjection], NBAContext]:
     ctx = NBAContext(frame, cutoff=cutoff)
     index = NameIndex(ctx.history)
-    w = weights or NBAWeights()
+    w = weights or NBA_VERSIONS[NBA_MODEL_VERSION]
     resolved: dict[tuple, object] = {}
     out: list[FullProjection] = []
     for t in targets:
@@ -164,10 +164,13 @@ def run_nba(args) -> int:
         logger.error("Bad input file: %s", e)
         return 2
 
-    projections, ctx = project_targets(frame, targets, lines, event_date, cutoff, bool(args.preseason))
+    version = getattr(args, "nba_model_version", None) or NBA_MODEL_VERSION
+    projections, ctx = project_targets(frame, targets, lines, event_date, cutoff, bool(args.preseason),
+                                       weights=NBA_VERSIONS[version])
+    versions = [version] * len(projections)
     if args.output:
-        write_table(projections_table(projections, data_through=ctx.data_through), args.output)
+        write_table(projections_table(projections, data_through=ctx.data_through, versions=versions), args.output)
         logger.info("Wrote %d NBA projections to %s", len(projections), args.output)
     else:
-        print(json.dumps([p.to_dict() for p in projections], indent=2, default=str))
+        print(json.dumps([{**p.to_dict(), "model_version": version} for p in projections], indent=2, default=str))
     return 0
