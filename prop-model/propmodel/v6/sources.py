@@ -11,7 +11,9 @@ stamp an ``available_at`` per row:
   week-level (``season/week/depth_team``) and is treated as an approximation.
 
 ``nfl_data_py`` is not used (archived 2025-09-25); ``nflreadpy`` is.
-Network is used only when a cached file is missing (``PROPMODEL_NO_NETWORK``
+Network is used when a cached file is missing, or when a current-season file is
+older than ``CURRENT_SEASON_MAX_AGE_S`` (id tables: ``ID_TABLE_MAX_AGE_S``); a failed
+refresh keeps the cached copy (``PROPMODEL_NO_NETWORK``
 disables it for tests).
 """
 
@@ -19,6 +21,8 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 
@@ -43,21 +47,51 @@ def _nfl():
     return nfl
 
 
-def _cached(path: Path, fetch) -> pd.DataFrame:
+# Files of a season still in progress (and the id tables, which gain players
+# mid-season) go stale; finished seasons never change. Before this TTL the
+# current season froze at its first download (2026 player stats stuck at
+# week 13 on 2026-12-14).
+CURRENT_SEASON_MAX_AGE_S = 12 * 3600
+ID_TABLE_MAX_AGE_S = 7 * 24 * 3600
+
+
+def current_season(today: date | None = None) -> int:
+    """NFL season in progress (a season's games run Sep through Feb)."""
+    today = today or date.today()
+    return today.year if today.month >= 3 else today.year - 1
+
+
+def _cached(path: Path, fetch, max_age_s: float | None = None) -> pd.DataFrame:
+    """Read ``path``; (re)fetch when missing or older than ``max_age_s``.
+
+    A failed refresh falls back to the cached file, so a network outage never
+    turns a stale-but-usable season into a missing one. Writes are atomic.
+    """
     if path.exists():
-        return pd.read_parquet(path)
-    df = fetch()
+        fresh = max_age_s is None or (time.time() - path.stat().st_mtime) < max_age_s
+        if fresh:
+            return pd.read_parquet(path)
+        try:
+            df = fetch()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("v6 source refresh of %s failed, using cached copy: %s", path, e)
+            return pd.read_parquet(path)
+    else:
+        df = fetch()
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    df.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
     return df
 
 
 def _per_season(name: str, seasons: Iterable[int], cache_dir, fetch_one) -> pd.DataFrame:
     frames = []
+    live = current_season()
     for s in seasons:
         p = cache_root(cache_dir) / name / f"{s}.parquet"
         try:
-            df = _cached(p, lambda s=s: fetch_one(s))
+            df = _cached(p, lambda s=s: fetch_one(s), CURRENT_SEASON_MAX_AGE_S if s >= live else None)
         except Exception as e:  # noqa: BLE001 — a missing season is not fatal
             logger.warning("v6 source %s %s unavailable: %s", name, s, e)
             continue
@@ -79,7 +113,7 @@ def schedules(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
 
 
 def ff_playerids(cache_dir="cache") -> pd.DataFrame:
-    return _cached(cache_root(cache_dir) / "ff_playerids.parquet",
+    return _cached(cache_root(cache_dir) / "ff_playerids.parquet", max_age_s=ID_TABLE_MAX_AGE_S, fetch=
                    lambda: _nfl().load_ff_playerids().to_pandas())
 
 
@@ -92,7 +126,8 @@ def snap_counts(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
     ids = ff_playerids(cache_dir)[["pfr_id", "gsis_id"]].dropna()
     try:
         pl = _cached(cache_root(cache_dir) / "players.parquet",
-                     lambda: _nfl().load_players().to_pandas()[["pfr_id", "gsis_id"]])
+                     lambda: _nfl().load_players().to_pandas()[["pfr_id", "gsis_id"]],
+                     max_age_s=ID_TABLE_MAX_AGE_S)
         ids = pd.concat([ids, pl.dropna()], ignore_index=True)
     except Exception as e:  # noqa: BLE001
         logger.warning("players id map unavailable: %s", e)
