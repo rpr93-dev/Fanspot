@@ -103,6 +103,12 @@ next planned refit: set the default, run `train_v6.py validate` then `freeze`.
 The rushing bias (+4 yards when a teammate is out) is mostly untouched because
 this feature measures targets; a carry-share counterpart is the open item.
 
+Update (2026-12-14): the carry-share counterpart is built
+(`V6Config.carry_vacated_source = "injury_report"`), together with opt-in FTN,
+weather and closing-line blocks. Measured in `docs/v6/FEATURES_2026-12.md`:
+when an RB-sized carry share is vacated, the default under-projects rushing
+by about 18 yards, and the carry fix halves that.
+
 ## Not done
 
 Multi-book price comparison (needs The Odds API, about $30/month live and about

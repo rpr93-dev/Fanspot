@@ -40,7 +40,7 @@ def main(argv=None) -> int:
     rows["capture_utc"] = pd.to_datetime(rows["capture_utc"], utc=True)
     if (rows["capture_utc"] >= rows["kickoff_utc"]).any():
         raise SystemExit("rows with capture_utc >= kickoff_utc — refusing (post-kickoff information)")
-    frames = S.load_all(S.DEFAULT_SEASONS, HERE / "cache")
+    frames = S.load_all(S.DEFAULT_SEASONS, HERE / "cache", extras=cfg.extra_sources())
     sch = schedule_frame(frames["schedules"])
     long = pd.concat([sch.assign(team=sch["home_team"]), sch.assign(team=sch["away_team"])])[["game_id", "team", "kickoff_utc", "season", "week"]]
     rows = rows.merge(long, on=["team", "kickoff_utc"], how="left", suffixes=("", "_s"))

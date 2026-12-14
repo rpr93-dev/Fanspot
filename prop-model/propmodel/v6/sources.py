@@ -11,7 +11,9 @@ stamp an ``available_at`` per row:
   week-level (``season/week/depth_team``) and is treated as an approximation.
 
 ``nfl_data_py`` is not used (archived 2025-09-25); ``nflreadpy`` is.
-Network is used only when a cached file is missing (``PROPMODEL_NO_NETWORK``
+Network is used when a cached file is missing, or when a current-season file is
+older than ``CURRENT_SEASON_MAX_AGE_S`` (id tables: ``ID_TABLE_MAX_AGE_S``); a failed
+refresh keeps the cached copy (``PROPMODEL_NO_NETWORK``
 disables it for tests).
 """
 
@@ -19,6 +21,8 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+from datetime import date
 from pathlib import Path
 from typing import Iterable
 
@@ -43,21 +47,51 @@ def _nfl():
     return nfl
 
 
-def _cached(path: Path, fetch) -> pd.DataFrame:
+# Files of a season still in progress (and the id tables, which gain players
+# mid-season) go stale; finished seasons never change. Before this TTL the
+# current season froze at its first download (2026 player stats stuck at
+# week 13 on 2026-12-14).
+CURRENT_SEASON_MAX_AGE_S = 12 * 3600
+ID_TABLE_MAX_AGE_S = 7 * 24 * 3600
+
+
+def current_season(today: date | None = None) -> int:
+    """NFL season in progress (a season's games run Sep through Feb)."""
+    today = today or date.today()
+    return today.year if today.month >= 3 else today.year - 1
+
+
+def _cached(path: Path, fetch, max_age_s: float | None = None) -> pd.DataFrame:
+    """Read ``path``; (re)fetch when missing or older than ``max_age_s``.
+
+    A failed refresh falls back to the cached file, so a network outage never
+    turns a stale-but-usable season into a missing one. Writes are atomic.
+    """
     if path.exists():
-        return pd.read_parquet(path)
-    df = fetch()
+        fresh = max_age_s is None or (time.time() - path.stat().st_mtime) < max_age_s
+        if fresh:
+            return pd.read_parquet(path)
+        try:
+            df = fetch()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("v6 source refresh of %s failed, using cached copy: %s", path, e)
+            return pd.read_parquet(path)
+    else:
+        df = fetch()
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    df.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
     return df
 
 
 def _per_season(name: str, seasons: Iterable[int], cache_dir, fetch_one) -> pd.DataFrame:
     frames = []
+    live = current_season()
     for s in seasons:
         p = cache_root(cache_dir) / name / f"{s}.parquet"
         try:
-            df = _cached(p, lambda s=s: fetch_one(s))
+            df = _cached(p, lambda s=s: fetch_one(s), CURRENT_SEASON_MAX_AGE_S if s >= live else None)
         except Exception as e:  # noqa: BLE001 — a missing season is not fatal
             logger.warning("v6 source %s %s unavailable: %s", name, s, e)
             continue
@@ -79,7 +113,7 @@ def schedules(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
 
 
 def ff_playerids(cache_dir="cache") -> pd.DataFrame:
-    return _cached(cache_root(cache_dir) / "ff_playerids.parquet",
+    return _cached(cache_root(cache_dir) / "ff_playerids.parquet", max_age_s=ID_TABLE_MAX_AGE_S, fetch=
                    lambda: _nfl().load_ff_playerids().to_pandas())
 
 
@@ -92,7 +126,8 @@ def snap_counts(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
     ids = ff_playerids(cache_dir)[["pfr_id", "gsis_id"]].dropna()
     try:
         pl = _cached(cache_root(cache_dir) / "players.parquet",
-                     lambda: _nfl().load_players().to_pandas()[["pfr_id", "gsis_id"]])
+                     lambda: _nfl().load_players().to_pandas()[["pfr_id", "gsis_id"]],
+                     max_age_s=ID_TABLE_MAX_AGE_S)
         ids = pd.concat([ids, pl.dropna()], ignore_index=True)
     except Exception as e:  # noqa: BLE001
         logger.warning("players id map unavailable: %s", e)
@@ -181,10 +216,89 @@ def pbp_aggregates(seasons=DEFAULT_SEASONS, cache_dir="cache") -> tuple[pd.DataF
     return tg.reset_index(drop=True), pg.reset_index(drop=True)
 
 
-def load_all(seasons=DEFAULT_SEASONS, cache_dir="cache") -> dict:
+PBP_SLIM_COLS = ["game_id", "play_id", "posteam", "defteam", "play_type", "qb_dropback", "weather"]
+FTN_FIRST_SEASON = 2022   # FTN charting (CC-BY-SA 4.0) starts in 2022
+FTN_AVAILABLE_AFTER_H = 48   # nflverse: charted and published within 48 h of the game
+
+
+def pbp_slim(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
+    """Play-level pbp slice (play ids, dropback flag, gamebook weather text)."""
+    def f(s):
+        raw = _nfl().load_pbp([s])
+        p = raw.select([c for c in PBP_SLIM_COLS if c in raw.columns]).to_pandas()
+        return p[p["posteam"].notna()]
+    return _per_season("pbp_slim", seasons, cache_dir, f)
+
+
+def ftn_charting(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
+    return _per_season("ftn_charting", [s for s in seasons if s >= FTN_FIRST_SEASON], cache_dir,
+                       lambda s: _nfl().load_ftn_charting([s]).to_pandas())
+
+
+def _flag(x: pd.Series) -> pd.Series:
+    return pd.to_numeric(x.astype("float64") if x.dtype == bool else x, errors="coerce").fillna(0.0) > 0
+
+
+def ftn_team_games(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
+    """Per (game_id, team): offensive FTN counts and the defence's blitz counts.
+
+    Columns: game_id, team, ftn_plays, ftn_dropbacks, pa, screen, rpo, motion,
+    blitz_faced, def_dropbacks, def_blitz. Rates are formed in the feature
+    builder from strictly earlier games only."""
+    ss = [s for s in seasons if s >= FTN_FIRST_SEASON]
+    ftn = ftn_charting(ss, cache_dir)
+    pbp = pbp_slim(ss, cache_dir)
+    if ftn.empty or pbp.empty:
+        return pd.DataFrame(columns=["game_id", "team"])
+    j = pbp.merge(ftn.rename(columns={"nflverse_game_id": "game_id", "nflverse_play_id": "play_id"}),
+                  on=["game_id", "play_id"], how="inner")
+    j = j[j["play_type"].isin(["pass", "run"])].copy()
+    db = _flag(j["qb_dropback"])
+    j["db"] = db
+    j["pa"] = db & _flag(j["is_play_action"])
+    j["screen"] = db & _flag(j["is_screen_pass"])
+    j["rpo"] = _flag(j["is_rpo"])
+    j["motion"] = _flag(j["is_motion"])
+    j["blitz"] = db & (pd.to_numeric(j["n_blitzers"], errors="coerce").fillna(0) > 0)
+    off = j.groupby(["game_id", "posteam"]).agg(
+        ftn_plays=("db", "size"), ftn_dropbacks=("db", "sum"), pa=("pa", "sum"), screen=("screen", "sum"),
+        rpo=("rpo", "sum"), motion=("motion", "sum"), blitz_faced=("blitz", "sum")).reset_index()
+    dfn = j.groupby(["game_id", "defteam"]).agg(def_dropbacks=("db", "sum"), def_blitz=("blitz", "sum")).reset_index()
+    out = off.rename(columns={"posteam": "team"}).merge(dfn.rename(columns={"defteam": "team"}),
+                                                        on=["game_id", "team"], how="outer")
+    return out.astype({c: float for c in out.columns if c not in ("game_id", "team")})
+
+
+_PRECIP = r"rain|snow|shower|drizzle|sleet|flurr|storm|wintry"
+
+
+def game_weather(seasons=DEFAULT_SEASONS, cache_dir="cache") -> pd.DataFrame:
+    """One row per game from the gamebook weather text in pbp: game_id,
+    wind_text (mph), temp_text (F), precip (rain/snow words in the sky
+    condition). The text is the KICKOFF observation, not a forecast."""
+    p = pbp_slim(seasons, cache_dir)
+    if p.empty or "weather" not in p.columns:
+        return pd.DataFrame(columns=["game_id", "wind_text", "temp_text", "precip"])
+    g = p.dropna(subset=["weather"]).drop_duplicates("game_id")[["game_id", "weather"]].copy()
+    w = g["weather"].astype(str)
+    sky = w.str.split("Temp:", n=1).str[0].str.lower()
+    g["precip"] = (sky.str.contains(_PRECIP, regex=True) & ~sky.str.contains(r"no rain|no snow")).astype(float)
+    g["wind_text"] = pd.to_numeric(w.str.extract(r"Wind:\s*[A-Za-z/]*\s*(\d+)\s*mph", expand=False), errors="coerce")
+    g["temp_text"] = pd.to_numeric(w.str.extract(r"Temp:\s*(-?\d+)", expand=False), errors="coerce")
+    return g[["game_id", "wind_text", "temp_text", "precip"]].reset_index(drop=True)
+
+
+def load_all(seasons=DEFAULT_SEASONS, cache_dir="cache", extras=()) -> dict:
+    """``extras`` (from ``V6Config.extra_sources()``; empty by default) adds the
+    opt-in frames: "ftn" -> ``ftn_team``, "weather" -> ``game_weather``."""
     tg, pg = pbp_aggregates(seasons, cache_dir)
-    return {
+    out = {
         "stats": player_stats(seasons, cache_dir), "schedules": schedules(seasons, cache_dir),
         "snaps": snap_counts(seasons, cache_dir), "injuries": injuries(seasons, cache_dir),
         "depth": depth_charts(seasons, cache_dir), "team_pbp": tg, "player_pbp": pg,
     }
+    if "ftn" in extras:
+        out["ftn_team"] = ftn_team_games(seasons, cache_dir)
+    if "weather" in extras:
+        out["game_weather"] = game_weather(seasons, cache_dir)
+    return out

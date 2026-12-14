@@ -22,7 +22,7 @@ import pandas as pd
 
 from . import sources as S
 from .config import CUTOFF_POLICY, MODEL_VERSION, V6Config
-from .features import STATS_AVAILABLE_AFTER, assert_pregame, build_table, matrix, schedule_frame
+from .features import FTN_AVAILABLE_AFTER, STATS_AVAILABLE_AFTER, assert_pregame, build_table, matrix, schedule_frame
 from .models import add_baselines, line_probabilities
 from .selection import select
 
@@ -53,6 +53,10 @@ def cut_frames(frames: dict, as_of: pd.Timestamp) -> dict:
         f = frames.get(k)
         if f is not None and len(f) and "game_id" in f.columns:
             out[k] = f[f["game_id"].isin(usable)]
+    ftn = frames.get("ftn_team")   # opt-in (ftn_features): charting public kickoff + 48 h
+    if ftn is not None and len(ftn):
+        ok = set(sch.loc[sch["kickoff_utc"] + FTN_AVAILABLE_AFTER <= as_of, "game_id"])
+        out["ftn_team"] = ftn[ftn["game_id"].isin(ok)]
     d = frames.get("depth")
     if d is not None and len(d):
         ts = d["schema"] == "timestamped"
@@ -90,7 +94,7 @@ def project_batch(targets: list[V6Target], cfg: V6Config | None = None, frames: 
     as_of = as_of.tz_localize("UTC") if as_of.tzinfo is None else as_of.tz_convert("UTC")
     if frames is None:
         y = as_of.year if as_of.month >= 3 else as_of.year - 1
-        frames = S.load_all(list(range(y - 2, y + 1)), HERE / "cache")
+        frames = S.load_all(list(range(y - 2, y + 1)), HERE / "cache", extras=cfg.extra_sources())
     models = models if models is not None else load_models(cfg.stats)
     cut = cut_frames(frames, as_of)
     rows, meta = [], []
