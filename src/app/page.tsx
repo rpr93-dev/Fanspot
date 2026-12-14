@@ -1,4 +1,5 @@
 import HomeTabs from '@/components/HomeTabs'
+import Link from 'next/link'
 import { fontVariables } from './fonts'
 import { version } from '../../package.json'
 
@@ -15,7 +16,7 @@ const fantasyLive = new Set(['nfl'])
 function FantasyCard({ id, name, color }: { id: string; name: string; color: string }) {
   const live = fantasyLive.has(id)
   return (
-    <a
+    <Link
       href={`/fantasy/${id}`}
       className="league-card fs-panel group relative p-6 text-center transition-all duration-300 hover:-translate-y-1.5 hover:scale-[1.03] active:scale-[0.98]"
       style={{
@@ -44,7 +45,7 @@ function FantasyCard({ id, name, color }: { id: string; name: string; color: str
       <p className="fs-meta leading-relaxed">
         {live ? 'Steals · Mock draft · Auction' : 'Fantasy draft prep'}
       </p>
-    </a>
+    </Link>
   )
 }
 

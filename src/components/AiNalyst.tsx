@@ -171,7 +171,7 @@ export default function AiNalyst({ sport, teamId, teamAbbreviation, teamColor, p
 
       {open && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 sm:p-6">
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" role="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} />
           <div
             className="relative w-full max-w-lg rounded-2xl shadow-2xl animate-fade-in-up overflow-hidden"
             style={{ backgroundColor: 'var(--color-fs-panel-2)', border: `1px solid ${teamColor}25` }}
@@ -180,7 +180,7 @@ export default function AiNalyst({ sport, teamId, teamAbbreviation, teamColor, p
               <h2 className="text-sm font-medium tracking-wider text-fs-text/85">
                 {pageType === 'team' ? 'Team Analysis' : pageType === 'next-game' ? 'Game Preview' : 'Game Recap'}
               </h2>
-              <button onClick={() => setOpen(false)} className="text-fs-muted hover:text-fs-text text-lg leading-none">&times;</button>
+              <button onClick={() => setOpen(false)} aria-label="Close" className="text-fs-muted hover:text-fs-text text-lg leading-none">&times;</button>
             </div>
 
             <div className="p-4 sm:p-5 space-y-4">

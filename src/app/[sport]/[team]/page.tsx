@@ -6,11 +6,12 @@ import { teams, sportConfig, sportPath } from '@/data/teams'
 import { useParams } from 'next/navigation'
 import { getTeamSchedule, getTeamNews, getEspnAbbr } from '@/lib/sports-api'
 import StandingsBox from './StandingsBox'
-import NextGamePanel from './NextGamePanel'
+import NextGamePanel from '@/components/NextGamePanel'
 import AiNalyst from '@/components/AiNalyst'
 import FantasyWidget from '@/components/FantasyWidget'
 import type { EspnEvent } from '@/lib/sports-api'
 import { teamStatLabels, playerStatLabels, sportPositionOrder, nflStatKey, nflStatSchema, relevantStats } from '@/lib/roster-stats'
+import { normalizeEventDate, gameOutcome, relativeDateLabel, resultBadgeClasses, cardKeyActivate, clampPercent } from '@/lib/schedule-helpers'
 
 function useTeamDashboard(sport: string, teamId: string, teamName: string, teamAbbreviation: string) {
   const [data, setData] = useState<any>(null)
@@ -91,7 +92,7 @@ interface OddsInfo {
 
 interface TeamDashboardData {
   upcoming: { date: string; opponent: string; opponentAbbr?: string; opponentLogo: string; location: 'home' | 'away'; venue?: string; isPreseason?: boolean; isLive?: boolean; eventId?: string; eventDate?: string; kickoff?: string; homeScore?: string; awayScore?: string; homeAbbr?: string; awayAbbr?: string; statusDetail?: string; seasonTypeName?: string } | null
-  lastFive: { date: string; opponent: string; opponentAbbr: string; opponentLogo: string; result: 'W' | 'L'; score: string; eventId: string; isPreseason?: boolean; seasonTypeName?: string }[]
+  lastFive: { date: string; opponent: string; opponentAbbr: string; opponentLogo: string; result: 'W' | 'L' | 'T'; score: string; eventId: string; isPreseason?: boolean; seasonTypeName?: string }[]
   oddsInfo: OddsInfo | null
   news: { title: string; source: string; date: string; snippet: string; url: string }[]
   standings: ConferenceGroup[]
@@ -165,10 +166,10 @@ function getScore(event: EspnEvent, teamAbbr: string): string {
   return `${a}-${b}`
 }
 
-function getResult(event: EspnEvent, teamAbbr: string): 'W' | 'L' {
+function getResult(event: EspnEvent, teamAbbr: string): 'W' | 'L' | 'T' {
   const competitors = event.competitions?.[0]?.competitors ?? []
   const team = competitors.find((c) => c.team.abbreviation === teamAbbr)
-  return team?.winner ? 'W' : 'L'
+  return gameOutcome(team?.winner)
 }
 
 export default function TeamDashboard() {
@@ -494,6 +495,20 @@ export default function TeamDashboard() {
 
   const logoUrl = getTeamLogoUrl(getEspnAbbr(team.id, team.abbreviation), team.sport)
 
+  const toggleUpcomingCard = () => {
+    if (!data?.upcoming?.eventId) return
+    if (data.upcoming.isLive) {
+      // Toggle: open the live box score, or close it back to the main page.
+      const liveId = data.upcoming.eventId
+      setShowNextGame(false)
+      setSelectedGameId((cur) => (cur === liveId ? null : (liveId as string)))
+    } else {
+      // Toggle: open the preview panel, or close it back to the main page.
+      setSelectedGameId(null)
+      setShowNextGame((v) => !v)
+    }
+  }
+
   return (
     <div className="min-h-screen fs-page" style={{ '--glow': `${team.colors.primary}1c` } as React.CSSProperties}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10">
@@ -502,19 +517,9 @@ export default function TeamDashboard() {
         <div className="hidden md:grid md:grid-cols-2 gap-5 mb-5">
             <div className={`fs-panel p-5 sm:p-6 ${data?.upcoming?.eventId ? 'hover-card cursor-pointer group' : ''}`}
               style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}26`, '--card-color': team.colors.primary } as React.CSSProperties}
-              onClick={() => {
-                if (!data?.upcoming?.eventId) return
-                if (data.upcoming.isLive) {
-                  // Toggle: open the live box score, or close it back to the main page.
-                  const liveId = data.upcoming.eventId
-                  setShowNextGame(false)
-                  setSelectedGameId((cur) => (cur === liveId ? null : (liveId as string)))
-                } else {
-                  // Toggle: open the preview panel, or close it back to the main page.
-                  setSelectedGameId(null)
-                  setShowNextGame((v) => !v)
-                }
-              }}>
+              {...(data?.upcoming?.eventId ? { role: 'button' as const, tabIndex: 0 } : {})}
+              onKeyDown={cardKeyActivate(toggleUpcomingCard)}
+              onClick={toggleUpcomingCard}>
               <h2 className="fs-eyebrow mb-4" style={{ '--tint': team.colors.primary } as React.CSSProperties}>{data?.upcoming?.isLive ? 'Live' : 'Next Game'}</h2>
               {loading ? (
                 <div className="animate-pulse space-y-3">
@@ -610,9 +615,9 @@ export default function TeamDashboard() {
                         <p className="text-xs text-fs-muted mb-2">Implied Probability (vig-free)</p>
                         <div className="flex items-center gap-3">
                           <div className="flex-1 h-2 rounded-full" style={{ backgroundColor: `${team.colors.primary}22` }}>
-                            <div className="h-2 rounded-full transition-all duration-500" style={{ width: `${data.oddsInfo.our.prob}%`, backgroundColor: team.colors.primary }} />
+                            <div className="h-2 rounded-full transition-all duration-500" style={{ width: `${clampPercent(data.oddsInfo.our.prob)}%`, backgroundColor: team.colors.primary }} />
                           </div>
-                          <span className="text-sm font-medium text-fs-text w-10 text-right">{data.oddsInfo.our.prob}%</span>
+                          <span className="text-sm font-medium text-fs-text w-10 text-right">{clampPercent(data.oddsInfo.our.prob)}%</span>
                         </div>
                       </div>
                       <div className="flex items-center justify-between text-xs text-fs-muted-2 pt-1">
@@ -632,7 +637,9 @@ export default function TeamDashboard() {
             </div>
 
             <div className="hover-card fs-panel p-6 flex items-center gap-5 cursor-pointer group" style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}24`, '--card-color': team.colors.primary } as React.CSSProperties}
-              onClick={() => setShowRoster((v) => !v)}>
+              role="button" tabIndex={0} aria-label={`${team.name} roster`}
+              onClick={() => setShowRoster((v) => !v)}
+              onKeyDown={cardKeyActivate(() => setShowRoster((v) => !v))}>
               <div className="w-20 h-20 flex items-center justify-center shrink-0 relative">
                 {logoFailed ? (
                   <div className="w-20 h-20 rounded-full flex items-center justify-center" style={{ backgroundColor: team.colors.primary }}>
@@ -828,17 +835,9 @@ export default function TeamDashboard() {
               {data?.upcoming ? (
                 <div className={`fs-panel p-4 ${data.upcoming.eventId ? 'hover-card cursor-pointer' : ''}`}
                   style={{ '--tint': team.colors.primary, '--tint-border': `${team.colors.primary}20`, '--card-color': team.colors.primary } as React.CSSProperties}
-                  onClick={() => {
-                    if (!data?.upcoming?.eventId) return
-                    if (data.upcoming.isLive) {
-                      setShowNextGame(false)
-                      const liveId = data.upcoming.eventId
-                      setSelectedGameId((cur) => (cur === liveId ? null : (liveId as string)))
-                    } else {
-                      setSelectedGameId(null)
-                      setShowNextGame((v) => !v)
-                    }
-                  }}>
+                  {...(data.upcoming.eventId ? { role: 'button' as const, tabIndex: 0 } : {})}
+                  onClick={toggleUpcomingCard}
+                  onKeyDown={cardKeyActivate(toggleUpcomingCard)}>
                   <div className="flex items-center gap-3 min-w-0">
                     {data.upcoming.opponentLogo && (
                       <img src={data.upcoming.opponentLogo} alt="" className="w-10 h-10 object-contain shrink-0" />
@@ -892,13 +891,14 @@ export default function TeamDashboard() {
                     ))}
                   </div>
                 ) : data?.lastFive.length ? (
+                  <>
                   <div className="flex gap-2 overflow-x-auto snap-x snap-mandatory pb-1 -mx-4 px-4">
                     {data.lastFive.map((game) => (
                       <div key={game.eventId} className="rounded-lg px-3 py-2.5 flex items-center gap-2.5 cursor-pointer snap-start min-w-[10.5rem] flex-1" style={{ backgroundColor: `${team.colors.primary}0d`, border: `1px solid ${game.eventId === selectedGameId ? team.colors.primary : `${team.colors.primary}18`}` } as React.CSSProperties}
-                        onClick={() => setSelectedGameId(game.eventId === selectedGameId ? null : game.eventId)}>
-                        <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium shrink-0 ${
-                          game.result === 'W' ? 'text-fs-turf' : 'text-fs-red'
-                        }`} style={{ backgroundColor: game.result === 'W' ? 'rgba(139,197,63,0.15)' : 'rgba(232,93,76,0.15)' }}>
+                        role="button" tabIndex={0} aria-pressed={game.eventId === selectedGameId}
+                        onClick={() => setSelectedGameId(game.eventId === selectedGameId ? null : game.eventId)}
+                        onKeyDown={cardKeyActivate(() => setSelectedGameId(game.eventId === selectedGameId ? null : game.eventId))}>
+                        <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium shrink-0 ${resultBadgeClasses(game.result).text}`} style={{ backgroundColor: resultBadgeClasses(game.result).background }}>
                           {game.result}
                         </span>
                         {game.opponentLogo && (
@@ -908,13 +908,17 @@ export default function TeamDashboard() {
                           <p className="text-xs font-medium text-fs-text/85 truncate">{game.opponentAbbr || game.opponent}</p>
                           <p className="text-xs text-fs-muted tabular-nums">{game.score}</p>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-fs-muted">No recent games</p>
-                )}
-              </div>
+                        </div>
+                      ))}
+                    </div>
+                    {data.lastFive.length >= 3 && (
+                      <p className="mt-2 px-1 text-[10px] uppercase tracking-wider text-fs-muted-2 fs-mono">Swiping &rsaquo; more games</p>
+                    )}
+                    </>
+                  ) : (
+                    <p className="text-sm text-fs-muted">No recent games</p>
+                  )}
+               </div>
 
               <StandingsBox
                 standings={data?.standings ?? []}
@@ -1244,7 +1248,7 @@ function getSeasonTypeName(e: EspnEvent): string | undefined {
   return e.seasonType?.name ?? undefined
 }
 
-function processScheduleForState(schedule: { upcoming: EspnEvent | null; lastFive: EspnEvent[] }, espnAbbr: string, sport: string) {
+export function processScheduleForState(schedule: { upcoming: EspnEvent | null; lastFive: EspnEvent[] }, espnAbbr: string, sport: string) {
   const lastFive = schedule.lastFive.map((e) => {
     const opp = getOpponent(e, espnAbbr, sport)
     return {
@@ -1308,7 +1312,7 @@ function processScheduleForState(schedule: { upcoming: EspnEvent | null; lastFiv
       seasonTypeName: getSeasonTypeName(schedule.upcoming),
     }
     upcomingEventId = schedule.upcoming.id
-    upcomingDate = schedule.upcoming.date.slice(0, 10).replace(/-/g, '')
+    upcomingDate = normalizeEventDate(upcomingDateIso) ?? null
   }
 
   return { lastFive, upcoming, upcomingEventId, upcomingDate }
@@ -1338,7 +1342,7 @@ interface LastFiveGame {
   opponent: string
   opponentAbbr: string
   opponentLogo: string
-  result: 'W' | 'L'
+  result: 'W' | 'L' | 'T'
   score: string
   eventId: string
   isPreseason?: boolean
@@ -1369,13 +1373,14 @@ function LastFiveTiles({ games, selectedId, onSelect, teamColor, standing, loadi
           ))}
         </div>
       ) : games.length ? (
+        <>
         <div className="flex md:grid md:grid-cols-5 gap-2 overflow-x-auto md:overflow-visible snap-x snap-mandatory md:snap-none pb-1 md:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0 animate-fade-in-up" style={{ animationDelay: '50ms' }}>
           {games.map((game) => (
             <div key={game.eventId} className="hover-card rounded-lg px-3 py-2.5 flex items-center gap-2.5 text-left cursor-pointer snap-start min-w-[11rem] md:min-w-0 flex-1" style={{ backgroundColor: `${teamColor}0d`, border: `1px solid ${game.eventId === selectedId ? teamColor : `${teamColor}18`}`, '--card-color': teamColor } as React.CSSProperties}
-              onClick={() => onSelect(game.eventId)}>
-              <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium shrink-0 ${
-                game.result === 'W' ? 'text-fs-turf' : 'text-fs-red'
-              }`} style={{ backgroundColor: game.result === 'W' ? 'rgba(139,197,63,0.15)' : 'rgba(232,93,76,0.15)' }}>
+              onClick={() => onSelect(game.eventId)}
+              role="button" tabIndex={0} aria-pressed={game.eventId === selectedId}
+              onKeyDown={cardKeyActivate(() => onSelect(game.eventId))}>
+              <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-medium shrink-0 ${resultBadgeClasses(game.result).text}`} style={{ backgroundColor: resultBadgeClasses(game.result).background }}>
                 {game.result}
               </span>
               {game.opponentLogo && (
@@ -1396,6 +1401,10 @@ function LastFiveTiles({ games, selectedId, onSelect, teamColor, standing, loadi
             </div>
           ))}
         </div>
+        {games.length >= 3 && (
+          <p className="md:hidden mt-2 px-1 text-[10px] uppercase tracking-wider text-fs-muted-2 fs-mono">Swiping &rsaquo; more games</p>
+        )}
+        </>
       ) : (
         <p className="text-sm text-fs-muted animate-fade-in">No recent games</p>
       )}
@@ -1456,7 +1465,8 @@ function RosterPanel({ team, roster, loading, onBack }: { team: any; roster: any
               return (
                 <div key={abbr || `pos-${pi}`}>
                   <p className="fs-meta mb-2">{posName} <span className="text-fs-muted-2/60">({abbr})</span></p>
-                  <div className="space-y-0.5">
+                  <div className="overflow-x-auto pb-0.5">
+                  <div className="space-y-0.5 w-max min-w-full">
                     {stats.map((athlete: any, ai) => {
                       const rookie = checkRookie(athlete)
                       const hasStats = athlete.seasonStats
@@ -1465,7 +1475,7 @@ function RosterPanel({ team, roster, loading, onBack }: { team: any; roster: any
                       const nflSchema = nflRendered?.schema
                       const nflValues = nflRendered?.values
                       return (
-                        <div key={athlete.id ?? `athlete-${pi}-${ai}`} className="flex items-center gap-2 sm:gap-3 rounded-lg px-2 sm:px-3 py-1.5 overflow-x-auto" style={{ backgroundColor: rookie ? `${team.colors.primary}12` : 'transparent' }}>
+                        <div key={athlete.id ?? `athlete-${pi}-${ai}`} className="flex items-center gap-2 sm:gap-3 rounded-lg px-2 sm:px-3 py-1.5" style={{ backgroundColor: rookie ? `${team.colors.primary}12` : 'transparent' }}>
                           <span className="text-xs w-5 sm:w-6 text-right font-mono text-fs-muted-2 flex-shrink-0">{athlete.jersey}</span>
                           <span className="text-xs sm:text-sm flex-shrink-0 text-fs-text/85 whitespace-nowrap">{athlete.fullName ?? `${athlete.firstName ?? ''} ${athlete.lastName ?? ''}`}</span>
                           {nflSchema && nflSchema.length > 0 && (
@@ -1508,6 +1518,7 @@ function RosterPanel({ team, roster, loading, onBack }: { team: any; roster: any
                       )
                     })}
                   </div>
+                  </div>
                 </div>
               )
             })}
@@ -1522,8 +1533,7 @@ function getFallbackNews(name: string, sport: string, abbr?: string) {
   const espnSlug = abbr?.toLowerCase() ?? name.split(' ').pop()?.toLowerCase() ?? ''
   const espnUrl = `https://www.espn.com/${sport.toLowerCase()}/team/_/name/${espnSlug}`
   const now = new Date()
-  const month = now.toLocaleDateString('en-US', { month: 'short' })
-  const d = (n: number) => `${month} ${now.getDate() + n}`
+  const d = (n: number) => relativeDateLabel(now, n)
   return [
     { title: `${name} Latest News & Updates`, source: 'ESPN', date: d(0), snippet: `Latest news, scores, and updates for ${name}.`, url: espnUrl },
     { title: `${name} Schedule & Results`, source: 'ESPN', date: d(-2), snippet: `View the full schedule and recent results for ${name}.`, url: espnUrl },

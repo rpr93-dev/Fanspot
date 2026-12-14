@@ -204,6 +204,8 @@ export default function StandingsBox({
                                     className="h-1.5 w-1.5 rounded-full"
                                     style={{ backgroundColor: `${teamColor}80` }}
                                     title="Playoff position"
+                                    role="img"
+                                    aria-label="Playoff position"
                                   />
                                 ) : (
                                   <span className="h-1.5 w-1.5" />
