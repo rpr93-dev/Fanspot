@@ -9,7 +9,7 @@ import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPic
 /**
  * Simulated betting tracker (SIMULATION ONLY — no wagering of any kind).
  *
- * GET /api/prop-tracker?sport=nfl|nba&version=v6|v7|v3|nba-v1|nba-v2&scope=week|season|all&pool=playable|headline|all
+ * GET /api/prop-tracker?sport=nfl|nba&version=v6|v7|v3|nba-v1|nba-v2|nba-v3&scope=week|season|all&pool=playable|headline|all
  *                      &stat=all|passing_yards|...&side=all|over|under&stake=100
  *                      &weekStart=YYYY-MM-DD&season=2026&offset=0&limit=50
  *   -> { summary, history: { total, offset, rows }, meta }
@@ -32,7 +32,7 @@ const TRACKER_PATHS: Record<Sport, string> = {
 const MAX_LIMIT = 200
 const VERSIONS: Record<Sport, Set<string>> = {
   nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders', 'jump']),
-  nba: new Set(['nba-v1', 'nba-v2', 'nba-ast', 'nba-starter']),
+  nba: new Set(['nba-v1', 'nba-v2', 'nba-ast', 'nba-starter', 'nba-v3']),
 }
 const DEFAULT_VERSION: Record<Sport, string> = { nfl: 'v7', nba: 'nba-v2' }
 const STATS: Record<Sport, Set<string>> = {

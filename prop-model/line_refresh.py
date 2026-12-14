@@ -329,9 +329,12 @@ def main() -> int:
                 try:
                     tr = post(args.base, "/api/prop-tracker",
                               {"action": "lock", "sport": "nba", "team": t1, "opponent": t2,
-                               "eventDate": g["date"]}, timeout=180)
+                               "eventDate": g["date"], "eventId": g.get("eventId")}, timeout=180)
                     made = sum(r.get("created", 0) for r in tr.get("results", []))
-                    print(f"[tracker] nba lock {tag}: {made} new picks", flush=True)
+                    v3 = "; ".join(f"v3 {(r.get('v3') or {}).get('created', 0)} new"
+                                   + (f" (skipped: {r['v3']['skipped']})" if (r.get("v3") or {}).get("skipped") else "")
+                                   for r in tr.get("results", []) if r.get("v3"))
+                    print(f"[tracker] nba lock {tag}: {made} new picks" + (f" [{v3}]" if v3 else ""), flush=True)
                 except Exception as e:
                     print(f"[tracker] nba lock {tag} FAILED: {e}", flush=True)
                 if kick <= now + NBA_LATE_WINDOW:

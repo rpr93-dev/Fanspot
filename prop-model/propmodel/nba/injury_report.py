@@ -18,8 +18,8 @@ header row (Game Date / Game Time / Matchup / Team / Player Name / Current
 Status / Reason); date/time/matchup/team carry down until they change; a line
 with a player name and a status is one record. Reason text that wraps onto
 extra lines is attached loosely and only used for the G-League / two-way flag.
-``pdfplumber`` is an optional dependency imported lazily (production never
-parses PDFs; the research harness does).
+``pdfplumber`` is an optional dependency imported lazily (the research
+harness and the nba-v3 shadow lock use it; without it v3 is skipped).
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def candidate_slots(tip: datetime, lead: timedelta = DEFAULT_LEAD, max_back: tim
 class ReportCache:
     """On-disk cache of report PDFs + a JSON index of slots known to be missing."""
 
-    def __init__(self, root: Path, fetch: bool = True, min_interval: float = 0.5):
+    def __init__(self, root: Path, fetch: bool = True, min_interval: float = 0.5, timeout: float = 30.0):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.fetch = fetch
@@ -111,6 +111,7 @@ class ReportCache:
             self.missing = set()
         self._last = 0.0
         self.requests = 0
+        self.timeout = timeout
 
     def _save_missing(self) -> None:
         try:  # union with what another process may have recorded meanwhile
@@ -121,7 +122,10 @@ class ReportCache:
         tmp.write_text(json.dumps(sorted(self.missing)))
         tmp.replace(self._missing_path)
 
-    def get(self, fname: str) -> Optional[Path]:
+    def get(self, fname: str, remember_miss: bool = True) -> Optional[Path]:
+        """Cached PDF path or None. ``remember_miss=False`` (live use, a slot
+        that may simply not be published yet) keeps a 403 out of the on-disk
+        miss index so a later run asks again."""
         p = self.root / fname
         if p.exists() and p.stat().st_size > 0:
             return p
@@ -136,10 +140,10 @@ class ReportCache:
         self.requests += 1
         req = urllib.request.Request(BASE + fname, headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 body = r.read()
         except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
+            if e.code in (403, 404) and remember_miss:
                 self.missing.add(fname)
                 self._save_missing()
             else:

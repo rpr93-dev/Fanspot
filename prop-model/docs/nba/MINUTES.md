@@ -17,8 +17,8 @@ simulation; no bets are placed.
 | research harness (fetch, dataset, fit, stat eval, confirmation, DK test) | `research/nba_minutes/*.py` |
 | tests (v1/v2 byte-identity vs main @ 181c278, features, parser, slot rule) | `tests/test_nba_minutes_v3.py`, `tests/nba_golden_cases.py`, `tests/fixtures/nba_v1_v2_golden.json` |
 
-`nba-v3` is **not** the default (`NBA_MODEL_VERSION` is still `nba-v2`) and is not
-locked by the tracker. The CLI accepts `--nba-model-version nba-v3`, but the CLI
+`nba-v3` is **not** the default (`NBA_MODEL_VERSION` is still `nba-v2`); since
+the shadow wiring below the tracker locks it next to v1/v2. The CLI accepts `--nba-model-version nba-v3`, but the CLI
 has no report input, so it runs the no-report fallback (teammate terms at their
 training means), which is not what was validated.
 
@@ -227,6 +227,51 @@ not shown a betting edge. Before it can run in the tracker:
 3. Promotion bar (fixed now): out-of-sample games only, ≥ 2,000 v3 bets, v3 ROI
    above v2 on the same games with a game-clustered 95 % CI excluding 0, and
    v3 log loss at the close no worse than the market's.
+
+### Shadow run (wired 2026-12-14, `research/nba-minutes`)
+
+`tracker_nba._lock_v3` locks `nba-v3` for every resolved, DK-priced
+player/stat at the same capture and price as nba-v2, with the nba-v2 selection
+rule (`POLICIES["nba-v3"] = POLICIES["nba-v2"]`) and the same compact record.
+It runs after the v1/v2/ast loop, so those records and the store order are
+byte-identical to main (`tests/test_nba_tracker_v3.py` against a golden made
+by main @ 181c278's tracker on a fixture ledger; also checked on a copy of the
+production store, see below).
+
+- **Inputs at lock time** (`propmodel/nba/v3_inputs.py`): the latest report on
+  nba.com's list page for the game's ET date whose *printed* time is ≤ the lock
+  time (PDF cached in `cache/nba/injury_pdf/`; if the list page fails, the last
+  hour of 15-min slots is probed and misses that recent are not cached), and
+  ESPN's summary `pickcenter[0]` spread/total/favorite, refused unless the event
+  is still `pre`. Requests per lock: list page, ≤ 3 PDFs (normally 1, cached),
+  one ESPN scoreboard (skipped when `--event-id` is given), one summary.
+- **No silent fallback.** Missing report, game absent from the report, missing
+  line, a non-`pre` event, missing `pdfplumber`, or any exception -> v3 skipped
+  for that game with a reason in the lock summary (`v3.skipped`:
+  `injury_report_unavailable`, `game_not_in_report`, `spread_unavailable`,
+  `spread_not_pregame`, `v3_error:<type>`); v1/v2 lock as before. A later hourly
+  lock retries; picks it creates carry their own capture/prediction time
+  (`oa`/`pa`), like any pick first priced by a later lock.
+- **Live only.** Backfill skips v3 (`live_only`): the ESPN line stored with past
+  events is the close (after the pre-tip price), and replaying old reports
+  would mix regimes. So every v3 pick is a live, out-of-sample lock and is
+  `integrity=verified`; nothing before the deploy exists to exclude.
+- The tracker locks 1–3 h before tip, so the report used is usually earlier
+  than the validated 75–150 min window (less information, not leakage).
+- Late lock (`nba-v3-late`, re-run with the freshest report inside an hour of
+  tip) is **not** built; it is the natural next step (see below).
+
+Promotion bar (unchanged, fixed before any tracked game): out-of-sample games
+only, ≥ 2,000 v3 bets, v3 ROI above v2 on the same games with a game-clustered
+95 % CI excluding 0, and v3 log loss at the close no worse than the market's.
+Until then v3 stays a shadow line (never the default, never the board pick).
+
+Dry run 2026-12-14 (copy of the production ledger + NBA store, HOU @ NYK,
+tip 01:30 UTC, lock 22:45 UTC): report `Injury-Report_2026-12-14_05_30PM.pdf`
+printed 5:30 PM ET ≤ lock 5:45 PM ET (8 HOU/NYK rows, 6 matched, 2 unmatched
+two-way players), ESPN line HOU −3.5 / 213.5 (`pre`); 48 v3 picks (15
+playable vs 22 for v2) at v2's capture; the 107 v1/v2/ast picks and every other
+game identical to main's code on the same copies.
 
 Next lever if this is pursued: the remaining gap to the close is consistent with
 late information (game-time decisions, confirmed starters ~30 min before tip).

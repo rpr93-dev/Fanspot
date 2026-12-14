@@ -21,3 +21,8 @@ polars>=1.0
 pyarrow>=15
 scikit-learn>=1.5
 lightgbm>=4.0
+
+# NBA nba-v3 shadow tracker (propmodel/nba/v3_inputs.py): parses the official
+# injury report PDF at lock time. Optional: without it v3 is skipped
+# (reason injury_report_unavailable) and v1/v2 locking is unaffected.
+pdfplumber>=0.11

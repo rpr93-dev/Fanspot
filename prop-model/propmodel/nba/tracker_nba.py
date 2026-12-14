@@ -60,7 +60,14 @@ VERSIONS = ("nba-v1", "nba-v2")
 #                starting five while the v2 model still treats him as a bench
 #                player; priced from a capture taken AFTER lineups are posted
 #                (late lock only, never backfilled).
-SHADOW_VERSIONS = ("nba-ast", "nba-starter")
+#   nba-v3       nba-v2 with the pregame-injury-report minutes model
+#                (docs/nba/MINUTES.md): same prices, same nba-v2 selection rule.
+#                Live locks only (its inputs are fetched at lock time and are
+#                not recoverable point-in-time for past games), so every v3
+#                pick is out of sample; skipped, with a reason, when the report
+#                or the ESPN pregame line is unavailable.
+SHADOW_VERSIONS = ("nba-ast", "nba-starter", "nba-v3")
+V3_VERSION = "nba-v3"
 ALL_VERSIONS = VERSIONS + SHADOW_VERSIONS
 AST_COEF = (0.097, 0.299, 0.974)   # a + b*logit(p_v1_over) + c*logit(p_market_over)
 AST_MIN_EV = 0.04
@@ -221,6 +228,7 @@ POLICIES = {
     "nba-v1": {"blend": 0.0, "min_ev": None},
     "nba-v2": {"blend": 0.5, "min_ev": 0.02},
 }
+POLICIES["nba-v3"] = POLICIES["nba-v2"]  # v3 differs from v2 only in its minutes forecast
 
 
 def select(version: str, p_over: float, push: float, over_odds, under_odds) -> Optional[dict]:
@@ -333,8 +341,12 @@ def _game_teams(game_key: str) -> list[str]:
 
 
 def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[datetime] = None,
-              origin: str = "live", stake: float = DEFAULT_STAKE, ctx_cache: Optional[dict] = None) -> dict:
-    """Project + lock every DK-priced player/stat of one NBA game, both versions."""
+              origin: str = "live", stake: float = DEFAULT_STAKE, ctx_cache: Optional[dict] = None,
+              v3_inputs=None) -> dict:
+    """Project + lock every DK-priced player/stat of one NBA game, both versions
+    (+ the shadow lines). ``v3_inputs`` = callable(game_key, gday, teams, now,
+    history) -> {"availability", "lines", "skip", ...} (default: live fetch,
+    :class:`propmodel.nba.v3_inputs.LiveV3Inputs`)."""
     from .model import NBA_VERSIONS, NBAContext, project_nba
     from .players import NameIndex, resolve_nba_player
 
@@ -376,12 +388,14 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
             ctx_cache[ckey] = (ctx, index)
     teams = _game_teams(game_key)
     created = []
+    resolved = []  # (stat, price, resolution, team, opp) for the nba-v3 pass
     for (nkey, stat), pr in sorted(prices.items()):
         res = resolve_nba_player(index, pr["player"], None)
         if res.player_id is None or res.last_team not in teams:
             continue  # unknown / ambiguous / not on either roster: never guessed
         team = res.last_team
         opp = teams[1] if teams[0] == team else teams[0]
+        resolved.append((stat, pr, res, team, opp))
         for version in VERSIONS:
             pid = pick_id(version, game_key, pr["player"], stat)
             if pid in data["picks"]:
@@ -443,6 +457,10 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
             data["picks"][pid] = rec
             data["byGame"].setdefault(game_key, []).append(pid)
             created.append(pid)
+    # nba-v3 shadow pass: after (never interleaved with) v1/v2/ast, so their
+    # records and store order are exactly what they were without it.
+    summary["v3"] = _lock_v3(data, game_key, resolved, teams, gday, ctx, odds_at, predicted_at,
+                             now, origin, v3_inputs, created)
     summary["created"] = len(created)
     if created and game_key not in data["games"]:
         data["games"][game_key] = {
@@ -453,6 +471,63 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
     if created:
         _log(data, "lock", gameKey=game_key, created=len(created), origin=origin)
     return summary
+
+
+def _lock_v3(data: dict, game_key: str, resolved: list, teams: list, gday: date, ctx, odds_at: datetime,
+             predicted_at: datetime, now: datetime, origin: str, v3_inputs, created: list) -> dict:
+    """Lock nba-v3 for every resolved priced player/stat (same price, nba-v2
+    selection rule, same compact record). Never raises: any failure becomes a
+    skip reason so the v1/v2 lock is unaffected."""
+    from .model import NBA_VERSIONS, project_nba
+    out: dict = {"created": 0, "existing": 0, "skipped": None}
+    if origin != "live":
+        out["skipped"] = "live_only"  # inputs are not recoverable point-in-time for past games
+        return out
+    todo = [r for r in resolved if pick_id(V3_VERSION, game_key, r[1]["player"], r[0]) not in data["picks"]]
+    out["existing"] = len(resolved) - len(todo)
+    if not todo:
+        return out
+    try:
+        if v3_inputs is None:
+            from .v3_inputs import LiveV3Inputs
+            v3_inputs = LiveV3Inputs()
+        inp = v3_inputs(game_key, gday, teams, now, ctx.history) or {}
+        out["report"], out["line"] = inp.get("report") or {}, inp.get("line") or {}
+        if inp.get("skip") or inp.get("availability") is None or inp.get("lines") is None:
+            out["skipped"] = inp.get("skip") or "v3_inputs_unavailable"
+            return out
+        av, lines = inp["availability"], inp["lines"]
+        stamp = odds_at.isoformat(timespec="seconds")
+        g0 = data["games"].get(game_key)
+        for stat, pr, res, team, opp in todo:
+            proj = project_nba(ctx, res.player_id, pr["player"], stat, team, opp, lines=lines,
+                               event_date=gday, w=NBA_VERSIONS[V3_VERSION], availability=av)
+            if proj.projection is None:
+                continue
+            p_over, push = line_probs(proj.projection, proj.pred_sd, pr["line"])
+            sel = select(V3_VERSION, p_over, push, pr["over"], pr["under"])
+            if sel is None:
+                continue
+            rec = {
+                "v": V3_VERSION, "g": game_key, "player": pr["player"], "pid": res.player_id,
+                "team": team, "stat": stat, "proj": round(float(proj.projection), 2),
+                "side": sel["side"], "line": pr["line"],
+                "odds": pr["over"] if sel["side"] == "over" else pr["under"],
+                "ev": sel["ev"], "pw": sel["pWin"], "status": STATUS_PENDING,
+            }
+            if not sel["playable"]:
+                rec["bad"] = sel["reasons"]
+            if g0 is not None and g0.get("oddsAt") != stamp:
+                rec["oa"] = stamp
+                rec["pa"] = predicted_at.isoformat(timespec="seconds")
+            pid = pick_id(V3_VERSION, game_key, pr["player"], stat)
+            data["picks"][pid] = rec
+            data["byGame"].setdefault(game_key, []).append(pid)
+            created.append(pid)
+            out["created"] += 1
+    except Exception as e:  # noqa: BLE001 — a shadow line must never break the lock
+        out["skipped"] = f"v3_error:{type(e).__name__}"
+    return out
 
 
 def lock_late(data: dict, game_key: str, game: dict, frame, starters: Optional[set],
@@ -674,7 +749,7 @@ def run_lock_late(game_key: str, event_id: Optional[str], ledger_file=None, trac
 
 def run_lock(game_keys: Optional[list[str]] = None, origin: str = "live", ledger_file=None,
              tracker_file=None, cache_dir: Optional[Path] = None, now: Optional[datetime] = None,
-             fetch: bool = True) -> dict:
+             fetch: bool = True, event_id: Optional[str] = None) -> dict:
     led = read_ledger(ledger_file)
     keys = game_keys or sorted(k for k, g in led["games"].items() if game_is_nba(g))
     keys = [k for k in keys if k in led["games"]]
@@ -683,12 +758,16 @@ def run_lock(game_keys: Optional[list[str]] = None, origin: str = "live", ledger
     if not keys:
         return {"ok": True, "results": results}
     frame = load_frame(cache_dir or Path(__file__).resolve().parents[2] / "cache", _seasons_for(keys), fetch=fetch)
+    v3_inputs = None
+    if origin == "live":
+        from .v3_inputs import LiveV3Inputs
+        v3_inputs = LiveV3Inputs(cache_dir, event_ids={keys[0]: event_id} if event_id and len(keys) == 1 else None)
     with _FileLock(tpath):
         data = read_tracker(tpath)
         ctx_cache: dict = {}
         for key in sorted(keys):  # date order => one context per cutoff
             results.append(lock_game(data, key, led["games"][key], frame, now=now, origin=origin,
-                                     ctx_cache=ctx_cache))
+                                     ctx_cache=ctx_cache, v3_inputs=v3_inputs))
         if any(r.get("created") for r in results):
             write_tracker(data, tpath)
     return {"ok": True, "results": results}
