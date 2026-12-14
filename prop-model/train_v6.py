@@ -64,7 +64,7 @@ def load_table(cfg: V6Config) -> pd.DataFrame:
     p = HERE / "cache" / "v6" / f"feature_table_{cfg.feature_hash()}.parquet"
     if p.exists():
         return pd.read_parquet(p)
-    t = build_table(S.load_all(S.DEFAULT_SEASONS, HERE / "cache"), cfg)
+    t = build_table(S.load_all(S.DEFAULT_SEASONS, HERE / "cache", extras=cfg.extra_sources()), cfg)
     t.to_parquet(p, index=False)
     return t
 

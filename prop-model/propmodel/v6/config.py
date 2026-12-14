@@ -31,6 +31,25 @@ INITIAL_FEATURES = (
 
 QUANTILES = (0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95)
 
+# Opt-in feature blocks (research 2026-12, docs/v6/FEATURES_2026-12.md). Each is
+# built only when its V6Config switch is on; with every switch off the feature
+# table, config hash and feature hash are exactly the frozen ones.
+EXTRA_FEATURES = {
+    # switch: carry_vacated_source="injury_report" (carry counterpart of vacated_source)
+    "carry_vacated": ("carry_share_vacated_adj", "carry_vacated_freed"),
+    # switch: ftn_features=True (FTN charting, 2022+; NaN before)
+    "ftn": ("team_play_action_rate_ewm8", "team_rpo_rate_ewm8", "team_motion_rate_ewm8",
+            "team_screen_rate_ewm8", "team_blitz_faced_rate_ewm8", "opp_def_blitz_rate_ewm8", "ftn_missing"),
+    # switch: weather_features=True (schedule roof/temp/wind + pbp weather text)
+    "weather": ("wind_mph", "temp_f", "is_indoor", "wind_16_25", "wind_25_plus", "precip"),
+    # switch: market_features=True (schedule spread_line / total_line)
+    "market": ("team_implied_total", "team_spread", "game_total"),
+}
+EXTRA_FEATURE_NAMES = tuple(f for fs in EXTRA_FEATURES.values() for f in fs)
+# Opt-in fields and their defaults: omitted from the hashes when at the default.
+OPT_IN_DEFAULTS = {"vacated_source": "game_rows", "carry_vacated_source": "none", "ftn_features": False,
+                   "weather_features": False, "market_features": False}
+
 
 @dataclass(frozen=True)
 class V6Config:
@@ -53,14 +72,46 @@ class V6Config:
     # "game_rows" = legacy (frozen artifacts); "injury_report" = fixed teammate-out
     # share (features._vacated). Switching needs validate + freeze — see REPORT_V6.md.
     vacated_source: str = "game_rows"
+    # Opt-in research blocks (all off = the frozen feature table). Switching any
+    # on appends its EXTRA_FEATURES to ``features`` unless some are already
+    # listed (to model a subset), and needs validate + freeze like vacated_source.
+    carry_vacated_source: str = "none"     # "none" | "injury_report" (features._vacated on carry share)
+    ftn_features: bool = False             # FTN charting rates (features._ftn)
+    weather_features: bool = False         # kickoff weather (features._game_env)
+    market_features: bool = False          # closing spread / total (features._game_env)
+
+    def __post_init__(self):
+        feats = tuple(self.features)
+        for block in self.enabled_blocks():
+            if not set(EXTRA_FEATURES[block]) & set(feats):
+                feats = feats + EXTRA_FEATURES[block]
+        if feats != tuple(self.features):
+            object.__setattr__(self, "features", feats)
+
+    def enabled_blocks(self) -> tuple:
+        on = []
+        if self.carry_vacated_source != "none":
+            on.append("carry_vacated")
+        if self.ftn_features:
+            on.append("ftn")
+        if self.weather_features:
+            on.append("weather")
+        if self.market_features:
+            on.append("market")
+        return tuple(on)
+
+    def extra_sources(self) -> tuple:
+        """Extra source frames ``sources.load_all`` must provide (none by default)."""
+        return tuple(b for b in self.enabled_blocks() if b in ("ftn", "weather"))
 
     def to_dict(self) -> dict:
         d = asdict(self)
         d["features"] = list(self.features)
         d["stats"] = list(self.stats)
         d["quantiles"] = list(self.quantiles)
-        if d.get("vacated_source") == "game_rows":
-            d.pop("vacated_source")   # default omitted: hashes of the frozen config are unchanged
+        for k, default in OPT_IN_DEFAULTS.items():
+            if d.get(k) == default:
+                d.pop(k)   # defaults omitted: hashes of the frozen config are unchanged
         return d
 
     def config_hash(self) -> str:
@@ -70,8 +121,9 @@ class V6Config:
     def feature_hash(self) -> str:
         blob = {"builder": FEATURE_BUILDER_VERSION, "features": list(self.features),
                 "injury_policy": self.injury_policy, "depth_lag": self.depth_weekly_lag_hours}
-        if self.vacated_source != "game_rows":
-            blob["vacated_source"] = self.vacated_source
+        for k, default in OPT_IN_DEFAULTS.items():
+            if getattr(self, k, default) != default:
+                blob[k] = getattr(self, k)
         return hashlib.sha256(json.dumps(blob, sort_keys=True).encode()).hexdigest()[:12]
 
 
@@ -91,12 +143,19 @@ def load_config(raw: dict | None) -> V6Config:
             upd[k] = {**getattr(cfg, k), **v}
         else:
             upd[k] = v
-    if "features" in upd:
-        unknown = sorted(set(upd["features"]) - set(INITIAL_FEATURES))
-        if unknown:
-            raise ValueError(f"unknown V6 features: {', '.join(unknown)}")
     if upd.get("injury_policy", cfg.injury_policy) not in ("kickoff_minus_2h", "friday_1600_et"):
         raise ValueError("injury_policy must be kickoff_minus_2h or friday_1600_et")
     if upd.get("vacated_source", cfg.vacated_source) not in ("game_rows", "injury_report"):
         raise ValueError("vacated_source must be game_rows or injury_report")
-    return replace(cfg, **upd)
+    if upd.get("carry_vacated_source", cfg.carry_vacated_source) not in ("none", "injury_report"):
+        raise ValueError("carry_vacated_source must be none or injury_report")
+    out = replace(cfg, **upd)
+    if "features" in upd:
+        unknown = sorted(set(upd["features"]) - set(INITIAL_FEATURES) - set(EXTRA_FEATURE_NAMES))
+        if unknown:
+            raise ValueError(f"unknown V6 features: {', '.join(unknown)}")
+        on = {f for b in out.enabled_blocks() for f in EXTRA_FEATURES[b]}
+        off = sorted(set(upd["features"]) & set(EXTRA_FEATURE_NAMES) - on)
+        if off:
+            raise ValueError(f"features need their opt-in switch: {', '.join(off)}")
+    return out

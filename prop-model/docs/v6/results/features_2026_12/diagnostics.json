@@ -1,0 +1,56 @@
+{
+ "rb_out": {
+  "rushing_yards": {
+   "n": 74,
+   "B_default": 18.453099708420343,
+   "C1_carry_adj": 11.265273862320116,
+   "C2_carry_adj_freed": 9.073487913704033,
+   "C2+V0": 9.786828101043557,
+   "M_market": 20.579054533607735,
+   "ALL": 12.708820474454988,
+   "REC_V0+C2+M": 11.949148258411395
+  },
+  "carries": {
+   "n": 74,
+   "B_default": 4.756007626469326,
+   "C1_carry_adj": 3.8449305707660653,
+   "C2_carry_adj_freed": 3.0763377325322425,
+   "C2+V0": 3.104629874664522,
+   "M_market": 4.7848690468752455,
+   "ALL": 3.0912069250699763,
+   "REC_V0+C2+M": 3.129830376964972
+  }
+ },
+ "wind": {
+  "indoor/0": {
+   "n": 340,
+   "actual_over_default": 1.0191189148621616,
+   "actual_over_weather": 0.986963826918405
+  },
+  "1-9": {
+   "n": 481,
+   "actual_over_default": 0.9691946651641097,
+   "actual_over_weather": 0.9627264907342042
+  },
+  "10-15": {
+   "n": 194,
+   "actual_over_default": 0.9138757737892429,
+   "actual_over_weather": 0.9380483604643174
+  },
+  "16-24": {
+   "n": 29,
+   "actual_over_default": 0.8434917147585475,
+   "actual_over_weather": 0.9061050698523347
+  },
+  "25+": {
+   "n": 3,
+   "actual_over_default": 1.0117553654033122,
+   "actual_over_weather": 1.7758170883038438
+  },
+  "precip": {
+   "n": 55,
+   "actual_over_default": 0.8056773244960744,
+   "actual_over_weather": 0.8920616297350591
+  }
+ }
+}

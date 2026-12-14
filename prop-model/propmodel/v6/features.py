@@ -34,7 +34,7 @@ import numpy as np
 import pandas as pd
 
 from ..schedule import _eastern_to_utc
-from .config import V6Config
+from .config import INITIAL_FEATURES, V6Config
 
 STATS_AVAILABLE_AFTER = pd.Timedelta(hours=4)
 
@@ -79,7 +79,15 @@ FEATURE_GROUPS = {
     "depth": ("depth_rank", "depth_rank_missing", "is_listed_starter"),
     "injury": ("injury_status", "practice_participation", "injury_missing", "target_share_vacated_adj"),
     "schedule": ("rest_days", "rest_diff", "is_home", "tz_diff"),
+    # opt-in blocks (config.EXTRA_FEATURES); never built with the switches off
+    "carry_vacated": ("carry_share_vacated_adj", "carry_vacated_freed"),
+    "ftn": ("team_play_action_rate_ewm8", "team_rpo_rate_ewm8", "team_motion_rate_ewm8", "team_screen_rate_ewm8",
+            "team_blitz_faced_rate_ewm8", "opp_def_blitz_rate_ewm8", "ftn_missing"),
+    "game_env": ("wind_mph", "temp_f", "is_indoor", "wind_16_25", "wind_25_plus", "precip",
+                 "team_implied_total", "team_spread", "game_total"),
 }
+FTN_AVAILABLE_AFTER = pd.Timedelta(hours=48)   # nflverse: FTN charting published within 48 h
+GAME_ENV_POLICY = pd.Timedelta(hours=2)        # closing line / kickoff weather stand in for kickoff-2h
 FEATURE_TO_GROUP = {f: g for g, fs in FEATURE_GROUPS.items() for f in fs}
 
 
@@ -257,16 +265,20 @@ def build_table(frames: dict, cfg: V6Config, targets: pd.DataFrame | None = None
     st.loc[played, "gl_carries"] = st.loc[played, "gl_carries"].fillna(0.0)
 
     st = st.sort_values(["player_id", "kickoff_utc"]).reset_index(drop=True)
-    st = _player_rolling(st)
+    st = _player_rolling(st, carry_post=cfg.carry_vacated_source != "none")
     st = st.merge(_team_rolling(tgames, tp), on=["game_id", "team"], how="left")
     st = _opponent(st)
     st = _depth(st, frames.get("depth"), cfg)
     st = _injury(st, frames.get("injuries"), cfg)
     st["_avail_schedule"] = pd.to_datetime(st["season"].astype(int).astype(str) + "-03-01", utc=True)
+    if cfg.ftn_features:
+        st = _ftn(st, tgames, frames.get("ftn_team"))
+    if cfg.weather_features or cfg.market_features:
+        st = _game_env(st, sched, frames.get("game_weather"), cfg)
     return st
 
 
-def _player_rolling(st: pd.DataFrame) -> pd.DataFrame:
+def _player_rolling(st: pd.DataFrame, carry_post: bool = False) -> pd.DataFrame:
     out = []
     for pid, g in st.groupby("player_id", sort=False):
         g = g.copy()
@@ -299,7 +311,10 @@ def _player_rolling(st: pd.DataFrame) -> pd.DataFrame:
         g["_ts_post"] = _prior_wmean(np.append(tshare, np.nan), 8, 10)[1:]
         g["air_yards_share_ewm8"] = _prior_wmean(a("receiving_air_yards") / np.where(np.abs(a("team_receiving_air_yards")) > 0,
                                                                                     a("team_receiving_air_yards"), np.nan), 8, 10)
-        g["carry_share_ewm8"] = _prior_wmean(car / np.where(a("team_carries") > 0, a("team_carries"), np.nan), 8, 10)
+        cshare = car / np.where(a("team_carries") > 0, a("team_carries"), np.nan)
+        g["carry_share_ewm8"] = _prior_wmean(cshare, 8, 10)
+        if carry_post:   # opt-in (carry_vacated_source): carry counterpart of _ts_post
+            g["_cs_post"] = _prior_wmean(np.append(cshare, np.nan), 8, 10)[1:]
         rz_n, rz_d = _prior_ratio(a("rz_carries"), a("team_rz"), 12, 12)
         gl_n, gl_d = _prior_ratio(a("gl_carries"), a("team_gl"), 12, 12)
         # EB(n=team red-zone carries, k=5) toward a neutral 1/3 share.
@@ -473,13 +488,23 @@ def _injury(st: pd.DataFrame, inj: pd.DataFrame | None, cfg: V6Config) -> pd.Dat
             self_out = (st["injury_status"] >= 3).astype(float) * st["target_share_ewm8"].fillna(0.0)
             denom = (1.0 - (st["_vacated"] - self_out)).clip(lower=0.2)
             st["target_share_vacated_adj"] = st["target_share_ewm8"] / denom
+        if cfg.carry_vacated_source == "injury_report":
+            st = _vacated(st, i, share="_cs_post", total="_cvacated", own="_self_cvacated")
+            report_known = st["_avail_injury"] <= st["as_of_utc"]
+            freed = (st["_cvacated"] - st["_self_cvacated"]).where(report_known, 0.0).clip(lower=0.0)
+            st["carry_vacated_freed"] = freed
+            st["carry_share_vacated_adj"] = st["carry_share_ewm8"] / (1.0 - freed).clip(lower=0.2)
     else:
         st["target_share_vacated_adj"] = st["target_share_ewm8"]
+    if cfg.carry_vacated_source != "none" and "carry_share_vacated_adj" not in st.columns:
+        st["carry_vacated_freed"] = 0.0
+        st["carry_share_vacated_adj"] = st["carry_share_ewm8"]
     st["_avail_injury"] = st["_avail_injury"].where(st["injury_missing"] == 0, st["as_of_utc"])
     return st
 
 
-def _vacated(st: pd.DataFrame, i: pd.DataFrame) -> pd.DataFrame:
+def _vacated(st: pd.DataFrame, i: pd.DataFrame, share: str = "_ts_post", total: str = "_vacated",
+             own: str = "_self_vacated") -> pd.DataFrame:
     """Target share freed by teammates this week's report rules Out/Doubtful.
 
     ``vacated_source="injury_report"`` (opt-in; the frozen models use the legacy
@@ -490,9 +515,11 @@ def _vacated(st: pd.DataFrame, i: pd.DataFrame) -> pd.DataFrame:
     kickoff). Only recent absences count — at most VACATED_MAX_MISSED team games
     already missed, decayed, because teammates' own shares absorb a long one.
     Adds ``_vacated`` (team total) and ``_self_vacated`` (the row's own part).
+    The carry counterpart (``carry_vacated_source``) calls it with
+    share="_cs_post", total="_cvacated", own="_self_cvacated".
     """
-    played = st.loc[~st["_is_target"].astype(bool) & st["_ts_post"].notna(),
-                    ["player_id", "season", "week", "team", "_ts_post", "_team_game_n"]]
+    played = st.loc[~st["_is_target"].astype(bool) & st[share].notna(),
+                    ["player_id", "season", "week", "team", share, "_team_game_n"]]
     outs = i.loc[i["injury_status_v"] >= 2, ["season", "week", "gsis_id"]].rename(columns={"gsis_id": "player_id"})
     outs = outs.dropna().drop_duplicates()
     m = outs.merge(played, on=["player_id", "season"], suffixes=("", "_last"))
@@ -501,13 +528,107 @@ def _vacated(st: pd.DataFrame, i: pd.DataFrame) -> pd.DataFrame:
     m = m.merge(games, on=["team", "season", "week"], suffixes=("_last", ""))
     missed = m["_team_game_n"] - m["_team_game_n_last"] - 1
     m = m[(missed >= 0) & (missed <= VACATED_MAX_MISSED)].copy()
-    m["_self_vacated"] = m["_ts_post"] * VACATED_DECAY ** missed[m.index]
-    team = m.groupby(["game_id", "team"])["_self_vacated"].sum().rename("_vacated").reset_index()
+    m[own] = m[share] * VACATED_DECAY ** missed[m.index]
+    team = m.groupby(["game_id", "team"])[own].sum().rename(total).reset_index()
     st = st.merge(team, on=["game_id", "team"], how="left")
-    st = st.merge(m[["game_id", "player_id", "_self_vacated"]], on=["game_id", "player_id"], how="left")
-    st["_vacated"] = st["_vacated"].fillna(0.0)
-    st["_self_vacated"] = st["_self_vacated"].fillna(0.0)
+    st = st.merge(m[["game_id", "player_id", own]], on=["game_id", "player_id"], how="left")
+    st[total] = st[total].fillna(0.0)
+    st[own] = st[own].fillna(0.0)
     return st
+
+
+FTN_RATES = (  # feature, numerator, denominator (per team-game FTN counts, sources.ftn_team_games)
+    ("team_play_action_rate_ewm8", "pa", "ftn_dropbacks"),
+    ("team_screen_rate_ewm8", "screen", "ftn_dropbacks"),
+    ("team_rpo_rate_ewm8", "rpo", "ftn_plays"),
+    ("team_motion_rate_ewm8", "motion", "ftn_plays"),
+    ("team_blitz_faced_rate_ewm8", "blitz_faced", "ftn_dropbacks"),
+)
+
+
+def _ftn(st: pd.DataFrame, tgames: pd.DataFrame, ftn: pd.DataFrame | None) -> pd.DataFrame:
+    """Opt-in (``ftn_features``): the team's FTN-charted tendencies and the
+    opponent defence's blitz rate, ratio-of-sums over the prior 8 team games
+    (half-life 8), strictly earlier games only. FTN starts in 2022, so earlier
+    rows are NaN (``ftn_missing`` = 1). Stamp: kickoff of the most recent game
+    used + 48 h (nflverse publishes charting within 48 h)."""
+    cols = [f for f, _, _ in FTN_RATES]
+    t = tgames[["team", "game_id", "kickoff_utc"]].copy()
+    need = ["ftn_plays", "ftn_dropbacks", "pa", "screen", "rpo", "motion", "blitz_faced", "def_dropbacks", "def_blitz"]
+    if ftn is not None and len(ftn):
+        t = t.merge(ftn[["game_id", "team"] + need], on=["game_id", "team"], how="left")
+    else:
+        for c in need:
+            t[c] = np.nan
+    rows = []
+    for _, g in t.sort_values(["team", "kickoff_utc"]).groupby("team", sort=False):
+        g = g.copy()
+        for f, num, den in FTN_RATES:
+            n, d = _prior_ratio(g[num].to_numpy(float), g[den].to_numpy(float), 8, 8)
+            g[f] = n / np.where(d > 0, d, np.nan)
+        n, d = _prior_ratio(g["def_blitz"].to_numpy(float), g["def_dropbacks"].to_numpy(float), 8, 8)
+        g["_def_blitz_rate"] = n / np.where(d > 0, d, np.nan)
+        has = g["ftn_plays"].notna().to_numpy()
+        g["_avail_ftn_off"] = g["kickoff_utc"].where(pd.Series(has, index=g.index)).shift(1).ffill() + FTN_AVAILABLE_AFTER
+        rows.append(g)
+    r = pd.concat(rows, ignore_index=True)
+    st = st.merge(r[["game_id", "team", "_avail_ftn_off"] + cols], on=["game_id", "team"], how="left")
+    opp = r[["game_id", "team", "_def_blitz_rate", "_avail_ftn_off"]].rename(
+        columns={"team": "opponent", "_def_blitz_rate": "opp_def_blitz_rate_ewm8", "_avail_ftn_off": "_avail_ftn_def"})
+    st = st.merge(opp, on=["game_id", "opponent"], how="left")
+    st["ftn_missing"] = st["team_play_action_rate_ewm8"].isna().astype(float)
+    st["_avail_ftn"] = st[["_avail_ftn_off", "_avail_ftn_def"]].max(axis=1)
+    return st.drop(columns=["_avail_ftn_off", "_avail_ftn_def"])
+
+
+def _game_env(st: pd.DataFrame, sched: pd.DataFrame, weather: pd.DataFrame | None, cfg: V6Config) -> pd.DataFrame:
+    """Opt-in kickoff environment from the schedule (+ gamebook weather text).
+
+    weather_features: wind (mph; 0 indoors), temperature, indoor flag, Covers'
+    wind bins (16-25, 25+), precipitation words. market_features: the team's
+    implied total, spread (positive = team favoured) and the game total.
+
+    APPROXIMATION (documented in docs/v6/FEATURES_2026-12.md): historical
+    schedules carry the CLOSING line and the OBSERVED kickoff weather; both
+    stand in for what was public at kickoff - 2 h (``GAME_ENV_POLICY``). A row
+    whose as_of is earlier than that gets NaN rather than a later value. For
+    target rows the stamp is as_of: whatever the schedule pull holds then.
+    Upcoming games have no observed weather (NaN) — serving the weather block
+    needs a forecast source, see the doc.
+    """
+    s = sched.reindex(columns=["game_id", "roof", "temp", "wind", "spread_line", "total_line"]).copy()
+    s = s.rename(columns={"temp": "_s_temp", "wind": "_s_wind"})
+    st = st.merge(s, on="game_id", how="left")
+    target = st["_is_target"].astype(bool)
+    stamp = (st["kickoff_utc"] - GAME_ENV_POLICY).where(~target, st["as_of_utc"])
+    late = stamp > st["as_of_utc"]
+    names = []
+    if cfg.weather_features:
+        if weather is not None and len(weather):
+            st = st.merge(weather[["game_id", "wind_text", "temp_text", "precip"]], on="game_id", how="left")
+        else:
+            st["wind_text"] = st["temp_text"] = st["precip"] = np.nan
+        indoor = st["roof"].astype(str).str.lower().isin(["dome", "closed"])
+        wind = pd.to_numeric(st["_s_wind"], errors="coerce").fillna(st["wind_text"])
+        temp = pd.to_numeric(st["_s_temp"], errors="coerce").fillna(st["temp_text"])
+        st["is_indoor"] = indoor.astype(float).where(st["roof"].notna())
+        st["wind_mph"] = wind.where(~indoor, 0.0)
+        st["temp_f"] = temp.where(~indoor, 68.0)
+        st["precip"] = st["precip"].where(~indoor, 0.0)
+        st["wind_16_25"] = ((st["wind_mph"] >= 16) & (st["wind_mph"] < 25)).astype(float).where(st["wind_mph"].notna())
+        st["wind_25_plus"] = (st["wind_mph"] >= 25).astype(float).where(st["wind_mph"].notna())
+        st = st.drop(columns=["wind_text", "temp_text"])
+        names += ["wind_mph", "temp_f", "is_indoor", "wind_16_25", "wind_25_plus", "precip"]
+    if cfg.market_features:
+        sp = pd.to_numeric(st["spread_line"], errors="coerce")       # nflverse: positive = home favoured
+        tot = pd.to_numeric(st["total_line"], errors="coerce")
+        st["team_spread"] = np.where(st["is_home"] == 1, sp, -sp)
+        st["game_total"] = tot
+        st["team_implied_total"] = (tot + st["team_spread"]) / 2.0
+        names += ["team_implied_total", "team_spread", "game_total"]
+    st.loc[late, names] = np.nan
+    st["_avail_game_env"] = stamp.where(~late, st["as_of_utc"])
+    return st.drop(columns=["roof", "_s_temp", "_s_wind", "spread_line", "total_line"])
 
 
 def matrix(table: pd.DataFrame, stat: str, cfg: V6Config) -> pd.DataFrame:
@@ -539,13 +660,13 @@ def assert_pregame(row: pd.Series | dict, features=None) -> pd.Timestamp:
     ``as_of_utc`` or missing. Returns the max stamp (audit field)."""
     get = row.get if isinstance(row, dict) else row.get
     as_of = pd.Timestamp(get("as_of_utc"))
-    groups = sorted({FEATURE_TO_GROUP[f] for f in (features or FEATURE_TO_GROUP)})
+    groups = sorted({FEATURE_TO_GROUP[f] for f in (features or INITIAL_FEATURES)})
     latest = pd.Timestamp("1970-01-01", tz="UTC")
     for g in groups:
-        col = f"_avail_{'opp_roll' if g == 'opp_roll' else g}"
+        col = f"_avail_{'injury' if g == 'carry_vacated' else g}"
         v = get(col)
         if v is None or (isinstance(v, float) and np.isnan(v)) or pd.isna(v):
-            if g in ("player_roll", "team_roll", "opp_roll"):
+            if g in ("player_roll", "team_roll", "opp_roll", "ftn"):
                 continue  # no prior games at all -> the feature values are NaN (refused by the model)
             raise LeakageError(f"feature group {g}: no available_at stamp")
         v = pd.Timestamp(v)

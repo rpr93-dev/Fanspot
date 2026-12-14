@@ -746,7 +746,7 @@ def _run_v6(args, targets: list[dict], cutoff_ts) -> int:
         return 2
     y = cutoff_ts.year if cutoff_ts.month >= 3 else cutoff_ts.year - 1
     try:
-        frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir)
+        frames = S6.load_all(list(range(y - 2, y + 1)), args.cache_dir, extras=cfg.extra_sources())
     except Exception as e:  # noqa: BLE001 — a broken source becomes refusal rows
         logger.error("V6 sources unavailable: %s", e)
         return _v6_emit(args, _v6_refusal_rows(targets, _v6_reason("V6_SOURCES_UNAVAILABLE", e)))
