@@ -5,7 +5,8 @@ kickoff / tip-off / puck drop and banks the closing snapshot used for grading:
 
   1. Finds pre-game games kicking off within --hours (default 168 = 7d):
      NFL via /api/schedule-week (current + next two slates), NBA/NHL/MLB via
-     ESPN's public scoreboard feed (one call per day in the window).
+     ESPN's public scoreboard feed (one call per US/Eastern date in the window,
+     starting 6 h back so late tips and last night's finals stay visible).
   2. Per game: POST /api/dk-props (fresh keyless DraftKings lines from the
      DK sportscontent pipeline; the Docker scraper stays as the route's
      internal fallback),
@@ -28,6 +29,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from zoneinfo import ZoneInfo
 
 SCRAPE_TIMEOUT = 180
 # NBA simulated tracker: lock once the game is this close to tip (lines and
@@ -63,6 +65,33 @@ SCOREBOARD_SPORTS = {
     "NHL": "hockey/nhl",
     "MLB": "baseball/mlb",
 }
+
+
+# ESPN scoreboards are keyed by the US/Eastern calendar date, not UTC. Reading
+# UTC dates from `now` dropped the current US evening's board at 00:00 UTC, so
+# the hourly refresh stopped capturing every 7-10:30 pm ET tip (median last
+# regular capture 119 min before tip, vs 59 for daytime games). Boards are read
+# from the ET date of (now - SCOREBOARD_LOOKBACK): a 22:30 PT tip (01:30 ET the
+# next day) and the previous evening's finals stay in the window.
+ET = ZoneInfo("America/New_York")
+SCOREBOARD_LOOKBACK = dt.timedelta(hours=6)
+
+# Banked captures (non-NFL) must be fresh DraftKings pulls stamped with their
+# fetch time. /api/dk-props is asked for `fresh` (no in-process / disk cache);
+# a response that still says it came from a cache, or whose fetch time is older
+# than this, is never banked. NFL requests and records are deliberately left
+# byte-identical (registered research experiment on NFL captures): the route
+# never serves NFL from the disk cache.
+CAPTURE_MAX_AGE = dt.timedelta(minutes=10)
+CAPTURE_CLOCK_SKEW = dt.timedelta(minutes=2)
+
+
+def _utcnow():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+class StaleCapture(RuntimeError):
+    """A DK response that must not be banked as a fresh capture."""
 
 
 def get(base, path, timeout=GET_TIMEOUT):
@@ -179,6 +208,68 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
         pre_games.append(game)
 
 
+def scoreboard_dates(now, until):
+    """ESPN scoreboard dates (YYYYMMDD, US/Eastern) covering now - SCOREBOARD_LOOKBACK .. until."""
+    day = (now - SCOREBOARD_LOOKBACK).astimezone(ET).date()
+    last = until.astimezone(ET).date()
+    out = []
+    while day <= last:
+        out.append(day.strftime("%Y%m%d"))
+        day += dt.timedelta(days=1)
+    return out
+
+
+def scoreboard_games(sport, now, horizon, pre_games, final_games, seen, tag="lines"):
+    """Classify every event on the ESPN scoreboards of ``sport`` (NBA/NHL/MLB)
+    for the ET dates spanning the window; events are de-duplicated by id via
+    ``seen``. Shared by the hourly sweep and the --late-only pass."""
+    for day in scoreboard_dates(now, horizon):
+        try:
+            sb = get_json("https://site.api.espn.com/apis/site/v2/sports/"
+                          f"{SCOREBOARD_SPORTS[sport]}/scoreboard?dates={day}", timeout=30)
+        except Exception as e:
+            print(f"[{tag}] {sport} scoreboard {day} failed: {e}", flush=True)
+            continue
+        _classify(sb.get("events", []), now, horizon, pre_games, final_games, seen, sport)
+
+
+def dk_request(g):
+    """/api/dk-props body for one game. Non-NFL captures ask for a fresh pull;
+    the NFL body is unchanged (see CAPTURE_MAX_AGE)."""
+    body = {"team": g["away"], "opponent": g["home"], "gameDate": g["date"],
+            "sport": g["sport"].lower(), "gameTime": g.get("kickoff")}
+    if g["sport"] != "NFL":
+        body["fresh"] = True
+    return body
+
+
+def _parse_ts(value):
+    try:
+        ts = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=dt.timezone.utc)
+
+
+def capture_record(g, rows, source, sc, now=None):
+    """Ledger ``lines`` record for a DK response. Non-NFL: refuses cached or
+    stale responses and stamps ``recordedAt`` with the DK fetch time (second
+    precision, like every other ledger stamp — compaction and tracker oddsAt
+    match on it). NFL: exactly the record it always was (server-stamped)."""
+    rec = {"lines": rows, "source": source, "kickoff": g.get("kickoff")}
+    if g["sport"] == "NFL":
+        return rec
+    if sc.get("cached"):
+        raise StaleCapture("DK response was served from a cache")
+    fetched = _parse_ts(sc.get("scrapedAt"))
+    if fetched is not None:
+        age = (now or _utcnow()) - fetched
+        if age > CAPTURE_MAX_AGE or age < -CAPTURE_CLOCK_SKEW:
+            raise StaleCapture(f"DK fetch time {sc.get('scrapedAt')} is {age} old")
+        rec["recordedAt"] = fetched.astimezone(dt.timezone.utc).isoformat(timespec="seconds")
+    return rec
+
+
 def _late_lock(base, g, t1, t2, tag):
     """Shadow "nba-starter" lock from the capture just banked. The tracker makes
     it a no-op until ESPN has posted both starting fives."""
@@ -198,15 +289,7 @@ def late_pass(base, now) -> int:
     capture and the post-lineup shadow lock. Meant for a */10 cron; touches
     nothing else (no finals, no other leagues) and is idle when no game is near."""
     pre, seen = [], set()
-    for d in (-1, 0):  # late ET tips sit on the previous UTC date's board
-        day = (now + dt.timedelta(days=d)).strftime("%Y%m%d")
-        try:
-            sb = get_json("https://site.api.espn.com/apis/site/v2/sports/"
-                          f"{SCOREBOARD_SPORTS['NBA']}/scoreboard?dates={day}", timeout=30)
-        except Exception as e:
-            print(f"[late] NBA scoreboard {day} failed: {e}", flush=True)
-            continue
-        _classify(sb.get("events", []), now, now + NBA_LATE_WINDOW, pre, [], seen, "NBA")
+    scoreboard_games("NBA", now, now + NBA_LATE_WINDOW, pre, [], seen, tag="late")
     done = 0
     for g in pre:
         kick = dt.datetime.fromisoformat(g["kickoff"].replace("Z", "+00:00"))
@@ -214,8 +297,7 @@ def late_pass(base, now) -> int:
             continue
         tag = f"NBA {g['away']}@{g['home']} {g['date']}"
         try:
-            sc = post(base, "/api/dk-props", {"team": g["away"], "opponent": g["home"], "gameDate": g["date"],
-                                              "sport": "nba", "gameTime": g.get("kickoff")}, timeout=SCRAPE_TIMEOUT)
+            sc = post(base, "/api/dk-props", dk_request(g), timeout=SCRAPE_TIMEOUT)
             rows = _flatten_scrape(sc.get("results"))
             if not rows:
                 print(f"[late] {tag}: no lines", flush=True)
@@ -223,7 +305,7 @@ def late_pass(base, now) -> int:
             t1, t2 = ledger_pair(g)
             led = post(base, "/api/prop-ledger",
                        {"action": "lines", "team": t1, "opponent": t2, "eventDate": g["date"],
-                        "record": {"lines": rows, "source": "late-capture", "kickoff": g.get("kickoff")}}, timeout=60)
+                        "record": capture_record(g, rows, "late-capture", sc)}, timeout=60)
             if not led.get("ok"):
                 raise RuntimeError(f"ledger rejected: {led}")
             # the standard lock is idempotent; it covers a game the hourly run missed
@@ -238,15 +320,15 @@ def late_pass(base, now) -> int:
     return 0
 
 
-def main() -> int:
+def main(argv=None, now=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=int, default=168)
     ap.add_argument("--base", default="http://localhost:3000")
     ap.add_argument("--late-only", action="store_true",
                     help="only the NBA post-lineup capture for games about to tip (see late-capture.sh)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    now = dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.timezone.utc)
     if args.late_only:
         return late_pass(args.base, now)
     horizon = now + dt.timedelta(hours=args.hours)
@@ -275,17 +357,8 @@ def main() -> int:
                       week=wk, voided=voided)
 
     # NBA/NHL/MLB: ESPN scoreboard, one call per day in the window.
-    days = args.hours // 24 + 1
-    for sport, espn_path in SCOREBOARD_SPORTS.items():
-        for d in range(days + 1):
-            day = (now + dt.timedelta(days=d)).strftime("%Y%m%d")
-            try:
-                sb = get_json(f"https://site.api.espn.com/apis/site/v2/sports/{espn_path}/scoreboard?dates={day}",
-                              timeout=30)
-            except Exception as e:
-                print(f"[lines] {sport} scoreboard {day} failed: {e}", flush=True)
-                continue
-            _classify(sb.get("events", []), now, horizon, pre_games, final_games, seen, sport)
+    for sport in SCOREBOARD_SPORTS:
+        scoreboard_games(sport, now, horizon, pre_games, final_games, seen)
     print(f"[lines] {len(pre_games)} pre-game, {len(final_games)} recent finals", flush=True)
 
     ok = fail = 0
@@ -300,11 +373,7 @@ def main() -> int:
             # the prop-model venv (curl_cffi, disk-cached, Docker-free). It
             # returns the book map under `results`; _flatten_scrape accepts
             # both that and the legacy nested scraper envelope.
-            sc = post(args.base, "/api/dk-props",
-                      {"team": g["away"], "opponent": g["home"],
-                       "gameDate": g["date"], "sport": g["sport"].lower(),
-                       "gameTime": g.get("kickoff")},
-                      timeout=SCRAPE_TIMEOUT)
+            sc = post(args.base, "/api/dk-props", dk_request(g), timeout=SCRAPE_TIMEOUT)
             rows = _flatten_scrape(sc.get("results"))
             if not rows:
                 print(f"[lines] scrape {tag}: no O/U lines returned", flush=True)
@@ -315,8 +384,7 @@ def main() -> int:
             led = post(args.base, "/api/prop-ledger",
                        {"action": "lines", "team": t1, "opponent": t2,
                         "eventDate": g["date"],
-                        "record": {"lines": rows, "source": "hourly-refresh",
-                                   "kickoff": g.get("kickoff")}},
+                        "record": capture_record(g, rows, "hourly-refresh", sc)},
                        timeout=60)
             if not led.get("ok"):
                 raise RuntimeError(f"ledger rejected: {led}")

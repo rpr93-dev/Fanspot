@@ -377,6 +377,18 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
 # Repeated visits (panel polls, cron + manual runs) must not hammer DK's API —
 # Akamai throttles and the lines barely move pre-game. One file per game under
 # cache/dk/ with the fetch timestamp inside.
+#
+# The cache is for DISPLAY only. Anything that banks prices (line_refresh.py
+# captures, late-capture, the tracker locks that price from them) asks the
+# route for a fresh pull (``--refresh``), and /api/dk-props never reads or
+# writes it for NFL (the NFL pre-game snapshot prices tracker picks directly).
+# A hit is marked ``"cached": true`` (never persisted) so callers can refuse it;
+# ``scrape_time`` inside always stays the original DK fetch time.
+# Least privilege: dirs 0750, files 0640, owned by the user that runs the site
+# (kc-llm in prod), written atomically.
+
+CACHE_DIR_MODE = 0o750
+CACHE_FILE_MODE = 0o640
 
 
 def _cache_dir(cache_root: str | None) -> Path:
@@ -384,28 +396,54 @@ def _cache_dir(cache_root: str | None) -> Path:
     return root / "dk"
 
 
+def _cache_path(sport: str, team: str, opponent: str, game_date: str, cache_root: str | None) -> Path:
+    day = re.sub(r"\D", "", game_date or "")[:8]
+    return _cache_dir(cache_root) / f"{sport}_{(team or '').upper()}_{(opponent or '').upper()}_{day}.json"
+
+
+def _write_cache(path: Path, out: dict) -> None:
+    import os
+    import tempfile
+    try:
+        path.parent.mkdir(mode=CACHE_DIR_MODE, parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".dk-", suffix=".tmp", dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                os.fchmod(f.fileno(), CACHE_FILE_MODE)
+                f.write(json.dumps(out))
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        logger.warning("dk cache write failed: %s", path)
+
+
 def fetch_dk_lines_cached(sport: str, team: str, opponent: str, game_date: str,
-                          ttl_s: int = _CACHE_TTL_DEFAULT, cache_root: str | None = None) -> dict:
-    """``fetch_dk_lines`` with a transparent disk cache (default TTL 30 min)."""
+                          ttl_s: int = _CACHE_TTL_DEFAULT, cache_root: str | None = None,
+                          refresh: bool = False) -> dict:
+    """``fetch_dk_lines`` with a transparent disk cache (default TTL 30 min).
+
+    ``refresh=True`` never reads the cache (always a live DK fetch) but still
+    writes the result, so a banking pull refreshes what the panels see."""
     day = re.sub(r"\D", "", game_date or "")[:8]
     sport = (sport or "NFL").upper()
-    path = _cache_dir(cache_root) / f"{sport}_{(team or '').upper()}_{(opponent or '').upper()}_{day}.json"
-    if path.exists():
+    path = _cache_path(sport, team, opponent, day, cache_root)
+    if not refresh and path.exists():
         try:
             age = time.time() - path.stat().st_mtime
             if 0 <= age <= ttl_s:
                 body = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(body, dict) and body.get("results"):
                     logger.info("dk cache hit %s", path.name)
-                    return body
+                    return {**body, "cached": True}
         except (OSError, json.JSONDecodeError):
             pass
     out = fetch_dk_lines(sport, team, opponent, day)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(out), encoding="utf-8")
-    except OSError:
-        logger.warning("dk cache write failed: %s", path)
+    _write_cache(path, out)
     return out
 
 
@@ -418,7 +456,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--opponent", required=True)
     ap.add_argument("--game-date", required=True, help="YYYYMMDD (game's local calendar day)")
     ap.add_argument("--cache-ttl-min", type=int, default=_CACHE_TTL_DEFAULT // 60)
-    ap.add_argument("--no-cache", action="store_true", help="bypass the disk cache")
+    ap.add_argument("--no-cache", action="store_true", help="bypass the disk cache (no read, no write)")
+    ap.add_argument("--refresh", action="store_true",
+                    help="live fetch (never a cache hit) that still writes the cache — for banked captures")
     ap.add_argument("--cache-root", default=None, help="override the cache directory root")
     ap.add_argument("--out", default=None, help="also write the JSON envelope to this path")
     args = ap.parse_args(argv)
@@ -429,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
             return fetch_dk_lines(args.sport, args.team, args.opponent, args.game_date)
         return fetch_dk_lines_cached(args.sport, args.team, args.opponent, args.game_date,
                                      ttl_s=max(60, args.cache_ttl_min * 60),
-                                     cache_root=args.cache_root)
+                                     cache_root=args.cache_root, refresh=args.refresh)
 
     try:
         out = run()

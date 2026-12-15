@@ -4,13 +4,17 @@ import { promisify } from 'util'
 import { DATE_RE, TEAM_RE, invalidParam, isAllowedSport } from '@/lib/api-validation'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { MODEL_DIR, PYTHON } from '@/lib/propModel'
+import { dkDiskCacheArgs, dkDiskCacheMode, dkMemoryCacheAllowed } from '@/lib/dkPropsCache'
 
 /**
  * GET-less POST /api/dk-props — keyless DraftKings player-prop O/U lines.
  *
  * Runs `python -m propmodel.dk_props` (curl_cffi Chrome TLS impersonation —
  * the DK sportscontent endpoint 403s plain Node fetch), with a transparent
- * disk cache inside the module (30 min TTL). Returns the same envelope the
+ * disk cache inside the module (30 min TTL) for display only — see
+ * `src/lib/dkPropsCache.ts`: NFL never uses it, and `fresh: true` (banked
+ * captures) bypasses both caches. `cached: true` in the response marks a
+ * cache hit; `scrapedAt` is always the DK fetch time. Returns the same envelope the
  * Docker scraper produced (`{ results: { '<book>': { props, count } } }`), so
  * the panel join and the ledger flatten read it unchanged. The Docker scraper
  * stays available as a fallback (SCRAPER_UNAVAILABLE semantics) but nothing
@@ -35,11 +39,13 @@ interface Entry { at: number; body: unknown }
 const cache = new Map<string, Entry>()
 const inflight = new Map<string, Promise<{ body?: unknown; error?: NextResponse }>>()
 
-function cached<T = unknown>(key: string, fn: () => Promise<{ body?: unknown; error?: NextResponse }>): Promise<{ body?: unknown; error?: NextResponse }> {
-  const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < RESULT_TTL_MS) return Promise.resolve({ body: hit.body })
-  const running = inflight.get(key)
-  if (running) return running
+function cached(key: string, fn: () => Promise<{ body?: unknown; error?: NextResponse }>, useMemory = true): Promise<{ body?: unknown; error?: NextResponse; memoryHit?: boolean }> {
+  if (useMemory) {
+    const hit = cache.get(key)
+    if (hit && Date.now() - hit.at < RESULT_TTL_MS) return Promise.resolve({ body: hit.body, memoryHit: true })
+    const running = inflight.get(key)
+    if (running) return running
+  }
   const p = fn().then(({ body, error }) => {
     if (body) {
       cache.set(key, { at: Date.now(), body })
@@ -48,10 +54,10 @@ function cached<T = unknown>(key: string, fn: () => Promise<{ body?: unknown; er
         if (oldest) cache.delete(oldest[0])
       }
     }
-    inflight.delete(key)
+    if (inflight.get(key) === p) inflight.delete(key)
     return { body, error }
   })
-  inflight.set(key, p)
+  if (useMemory) inflight.set(key, p)
   return p
 }
 
@@ -113,9 +119,11 @@ export async function POST(request: Request) {
     return invalidParam('sport must be one of NFL, NBA, NHL, MLB')
   }
   const game = { team, opponent, gameDate, sport, ...(gameTime ? { gameTime } : {}) }
+  const fresh = body.fresh === true
+  const diskMode = dkDiskCacheMode(String(sport), fresh)
 
   const key = JSON.stringify(game)
-  const { body: payload, error } = await cached(key, async () => {
+  const { body: payload, error, memoryHit } = await cached(key, async () => {
     let cliErr: any = null
     try {
       const stdout = await runDkPython([
@@ -123,6 +131,7 @@ export async function POST(request: Request) {
         `--team`, team,
         `--opponent`, opponent,
         `--game-date`, gameDate,
+        ...dkDiskCacheArgs(diskMode),
       ])
       return { body: JSON.parse(stdout) as unknown }
     } catch (e) {
@@ -153,7 +162,7 @@ export async function POST(request: Request) {
         { status: 502 },
       ) }
     }
-  })
+  }, dkMemoryCacheAllowed(fresh))
 
   if (error) return error
   const scraperPayload = payload as Record<string, any> | null
@@ -168,6 +177,7 @@ export async function POST(request: Request) {
     totalProps: count,
     source: scraperPayload?.results ? sourceOf(scraperPayload) : null,
     scrapedAt: scraperPayload?.scrape_time ?? null,
+    cached: memoryHit === true || scraperPayload?.cached === true,
   })
 }
 
