@@ -120,15 +120,43 @@ describe('computeDiagnostics', () => {
     expect(run().baselineVersion).toBe('unders')
   })
 
-  it('the baseline itself and NBA carry no comparison, with a reason', () => {
+  it('the baseline itself carries no comparison, with a reason', () => {
     const u = run('unders')
     expect(u.baselineVersion).toBeNull()
     expect(u.baselineNote).toMatch(/baseline itself/)
     expect(u.groups[1].rows[0].baseline).toBeNull()
-    const n = computeDiagnostics(store().map((p) => ({ ...p, modelVersion: p.modelVersion === 'v7' ? 'nba-v2' : p.modelVersion })),
-      { sport: 'nba', version: 'nba-v2', stats: ['receiving_yards'], scope: 'all' })
-    expect(n.baselineVersion).toBeNull()
-    expect(n.baselineNote).toMatch(/NBA/)
+    const nu = computeDiagnostics([pick({ modelVersion: 'nba-unders' })], { sport: 'nba', version: 'nba-unders', stats: ['points'], scope: 'all' })
+    expect(nu.baselineVersion).toBeNull()
+    expect(nu.baselineNote).toMatch(/baseline itself/)
+  })
+
+  it('NBA compares with nba-unders on identical props; historical replays never enter the prospective comparison', () => {
+    const P = { kickoff: '2027-01-15T00:30:00+00:00', lockedAt: '2027-01-14T23:30:00+00:00', origin: 'live', stat: 'points', line: 20.5 }
+    const nba: TrackerPick[] = [
+      // development (backfill v2) vs a historical-simulation baseline: compared
+      pick({ modelVersion: 'nba-v2', player: 'A', stat: 'points', line: 20.5, side: 'over', status: 'lost', gameKey: 'n1' }),
+      pick({ modelVersion: 'nba-unders', player: 'A', stat: 'points', line: 20.5, gameKey: 'n1', integrity: 'historical_simulation' }),
+      // prospective v2 vs a live verified baseline: compared
+      pick({ modelVersion: 'nba-v2', player: 'B', gameKey: 'n2', ...P, side: 'over', status: 'won' }),
+      pick({ modelVersion: 'nba-unders', player: 'B', gameKey: 'n2', ...P, status: 'lost' }),
+      // prospective v2 whose only baseline record is a replay: NOT compared
+      pick({ modelVersion: 'nba-v2', player: 'C', gameKey: 'n3', ...P, status: 'won' }),
+      pick({ modelVersion: 'nba-unders', player: 'C', gameKey: 'n3', ...P, origin: 'backfill', integrity: 'historical_simulation', lockedAt: '2027-01-20T00:00:00+00:00' }),
+    ]
+    const d = computeDiagnostics(nba, { sport: 'nba', version: 'nba-v2', stats: ['points'], scope: 'all' })
+    expect(d.baselineVersion).toBe('nba-unders')
+    expect(d.baselineNote).toBeNull()
+    const [pros, dev] = d.groups
+    expect(pros.key).toBe('prospective')
+    expect(pros.rows.find((r) => r.stat === 'all')!.baseline).toMatchObject({ n: 1, unmatched: 1, sameSide: 0 })
+    expect(dev.rows.find((r) => r.stat === 'all')!.baseline).toMatchObject({ n: 1, unmatched: 0 })
+    // the baseline's own view: replays are their own excluded group, never verified totals
+    const u = computeDiagnostics(nba, { sport: 'nba', version: 'nba-unders', stats: ['points'], scope: 'all' })
+    const hist = u.groups.find((g) => g.key === 'excluded:historical_simulation')!
+    expect(hist.inVerifiedTotals).toBe(false)
+    expect(hist.label).toMatch(/Historical simulation/)
+    expect(hist.rows.find((r) => r.stat === 'all')!.bets).toBe(2)
+    expect(u.groups.find((g) => g.key === 'prospective')!.rows.find((r) => r.stat === 'all')!.bets).toBe(1)
   })
 
   it('follows the panel time range', () => {

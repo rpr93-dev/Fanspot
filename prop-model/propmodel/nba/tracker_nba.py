@@ -27,6 +27,13 @@ Origins: ``live`` = locked by the hourly refresh before tip (prediction time =
 lock time); ``backfill`` = replayed from banked pre-tip DK captures (prediction
 time = that capture, data cut at the day before). Both are leakage-free; the UI
 labels them.
+
+``nba-unders`` is the no-model baseline (NFL ``unders``): the UNDER at the under
+price on every nba-v1 pick's prop, from the identical capture (same line, same
+oddsAt/predictionAt), with both prices stored (``ov``/``un``). Live locks are
+verified; ``backfill-unders`` replays it for picks locked before it existed as
+``origin=backfill`` + ``integrity=historical_simulation`` (excluded from
+verified totals, never prospective).
 """
 
 from __future__ import annotations
@@ -68,7 +75,12 @@ VERSIONS = ("nba-v1", "nba-v2")
 #                or the ESPN pregame line is unavailable.
 SHADOW_VERSIONS = ("nba-ast", "nba-starter", "nba-v3")
 V3_VERSION = "nba-v3"
-ALL_VERSIONS = VERSIONS + SHADOW_VERSIONS
+# No-model baseline: the under on every nba-v1 prop at the identical capture.
+UNDERS_VERSION = "nba-unders"
+UNDERS_SOURCE = "nba-v1"
+BASELINE_VERSIONS = (UNDERS_VERSION,)
+INTEGRITY_HISTORICAL = "historical_simulation"
+ALL_VERSIONS = VERSIONS + SHADOW_VERSIONS + BASELINE_VERSIONS
 AST_COEF = (0.097, 0.299, 0.974)   # a + b*logit(p_v1_over) + c*logit(p_market_over)
 AST_MIN_EV = 0.04
 # Everything up to here was seen while the shadow rules were chosen.
@@ -118,10 +130,11 @@ def expand_pick(data: dict, pid: str) -> dict:
         "kickoff": g.get("kickoff"), "player": p["player"], "playerId": p.get("pid"), "team": p.get("team"),
         "stat": p["stat"], "projection": p["proj"], "side": p["side"], "line": p["line"], "odds": p["odds"],
         "book": "DraftKings", "predictionAt": p.get("pa") or g.get("predictionAt"), "oddsAt": p.get("oa") or g.get("oddsAt"),
-        "lockedAt": g.get("lockedAt"), "stake": DEFAULT_STAKE,
+        "overOdds": p.get("ov"), "underOdds": p.get("un"),
+        "lockedAt": p.get("la") or g.get("lockedAt"), "stake": DEFAULT_STAKE,
         "confidence": {"pWin": p.get("pw"), "ev": p.get("ev")},
         "playable": not p.get("bad"), "invalidReasons": p.get("bad") or [], "headline": False,
-        "origin": g.get("origin"), "excluded": None, "integrity": p.get("ig") or "verified",
+        "origin": p.get("o") or g.get("origin"), "excluded": None, "integrity": p.get("ig") or "verified",
         "status": p["status"], "actual": p.get("actual"), "settledAt": st.get("at"),
         "settlement": {"source": st.get("src"), "note": st.get("note")} if st else None,
     }
@@ -461,6 +474,11 @@ def lock_game(data: dict, game_key: str, game: dict, frame, now: Optional[dateti
     # records and store order are exactly what they were without it.
     summary["v3"] = _lock_v3(data, game_key, resolved, teams, gday, ctx, odds_at, predicted_at,
                              now, origin, v3_inputs, created)
+    # nba-unders baseline: last, from the nba-v1 picks and their own captures,
+    # so every earlier record (and the store order before it) is unchanged.
+    if origin == "live":
+        summary["unders"] = lock_unders(data, game_key, game, now, origin="live", created=created,
+                                        current_odds_at=odds_at.isoformat(timespec="seconds"))
     summary["created"] = len(created)
     if created and game_key not in data["games"]:
         data["games"][game_key] = {
@@ -528,6 +546,128 @@ def _lock_v3(data: dict, game_key: str, resolved: list, teams: list, gday: date,
     except Exception as e:  # noqa: BLE001 — a shadow line must never break the lock
         out["skipped"] = f"v3_error:{type(e).__name__}"
     return out
+
+
+def _same_second(ts: datetime, stamp: datetime) -> bool:
+    return ts.replace(microsecond=0) == stamp.replace(microsecond=0)
+
+
+def capture_price(game: dict, stamp: Optional[str], player: str, stat: str) -> tuple[Optional[dict], Optional[str]]:
+    """Price of (player, stat) in the ledger capture recorded at ``stamp``
+    (second precision, as ``oddsAt`` is stored). Returns (price, None) or
+    (None, reason). Several captures in the same second must agree."""
+    want = parse_iso(stamp)
+    if want is None:
+        return None, "no_odds_time"
+    snaps = [s for ts, s in _snapshots_before(game or {}, datetime.max.replace(tzinfo=timezone.utc))
+             if _same_second(ts, want)]
+    if not snaps:
+        return None, "capture_missing"
+    found = {json.dumps(pr, sort_keys=True): pr for s in snaps
+             for pr in [snapshot_prices(s).get((norm_name(player), stat))] if pr}
+    if len(found) != 1:
+        return None, "price_missing" if not found else "capture_ambiguous"
+    return next(iter(found.values())), None
+
+
+def lock_unders(data: dict, game_key: str, game: dict, now: datetime, origin: str = "live",
+                created: Optional[list] = None, current_odds_at: Optional[str] = None) -> dict:
+    """``nba-unders`` for every nba-v1 pick of one game that has none yet.
+
+    Same prop, same capture and timestamps as the nba-v1 pick (its ``oa`` /
+    the game's ``oddsAt``, or ``current_odds_at`` while the game record is
+    being created in this lock), UNDER at that capture's under price, both
+    prices stored. The capture is re-read from the ledger and must reproduce
+    the v1 pick's line and price, else the prop is skipped (counted).
+
+    ``origin="live"``: called by :func:`lock_game` before tip — verified.
+    ``origin="backfill"``: historical simulation (``o``/``ig`` on the pick) —
+    excluded from verified totals and from the prospective period."""
+    out = {"created": 0, "existing": 0, "skipped": {}}
+    created = created if created is not None else []
+    g0 = data["games"].get(game_key)
+    for pid in list(data["byGame"].get(game_key, [])):
+        v1 = data["picks"].get(pid)
+        if not v1 or v1.get("v") != UNDERS_SOURCE:
+            continue
+        uid = pick_id(UNDERS_VERSION, game_key, v1["player"], v1["stat"])
+        if uid in data["picks"]:
+            out["existing"] += 1
+            continue
+        stamp = v1.get("oa") or (g0 or {}).get("oddsAt") or current_odds_at
+        pr, why = capture_price(game, stamp, v1["player"], v1["stat"])
+        if pr is None or pr["line"] != v1["line"] or v1.get("odds") != pr.get(v1.get("side")):
+            why = why or "capture_mismatch"
+            out["skipped"][why] = out["skipped"].get(why, 0) + 1
+            continue
+        if american_payout(pr["under"]) is None or american_payout(pr["over"]) is None:
+            out["skipped"]["unpriced"] = out["skipped"].get("unpriced", 0) + 1
+            continue
+        rec = {"v": UNDERS_VERSION, "g": game_key, "player": v1["player"], "pid": v1.get("pid"),
+               "team": v1.get("team"), "stat": v1["stat"], "proj": v1.get("proj"), "side": "under",
+               "line": pr["line"], "odds": pr["under"], "ov": pr["over"], "un": pr["under"],
+               "status": STATUS_PENDING}
+        for k in ("oa", "pa"):
+            if k in v1:
+                rec[k] = v1[k]
+        if g0 is not None:
+            rec["la"] = now.isoformat(timespec="seconds")  # locked after the game record
+        if origin != "live":
+            if (g0 or {}).get("origin") != origin:
+                rec["o"] = origin
+            rec["ig"] = INTEGRITY_HISTORICAL
+        data["picks"][uid] = rec
+        data["byGame"].setdefault(game_key, []).append(uid)
+        created.append(uid)
+        out["created"] += 1
+    return out
+
+
+def backfill_unders(data: dict, ledger: dict, now: Optional[datetime] = None,
+                    game_keys: Optional[list[str]] = None) -> dict:
+    """Historical simulation of ``nba-unders`` from the props/captures already
+    used by nba-v1 picks, for games that have tipped (pre-tip games are left
+    to the live lock). Mutates ``data``; the caller decides whether to write."""
+    now = now or datetime.now(timezone.utc)
+    games = ledger.get("games") or {}
+    keys = sorted(game_keys or data["byGame"])
+    res = {"games": 0, "created": 0, "existing": 0, "skipped": {}, "byGame": {}, "notTipped": 0, "noLedgerGame": 0}
+    for key in keys:
+        g = data["games"].get(key) or {}
+        kick = parse_iso(g.get("kickoff"))
+        if not any((data["picks"].get(i) or {}).get("v") == UNDERS_SOURCE for i in data["byGame"].get(key, [])):
+            continue
+        if kick is None or kick > now:
+            res["notTipped"] += 1
+            continue
+        if key not in games:
+            res["noLedgerGame"] += 1
+        r = lock_unders(data, key, games.get(key) or {}, now, origin="backfill")
+        res["games"] += 1
+        res["created"] += r["created"]
+        res["existing"] += r["existing"]
+        for why, n in r["skipped"].items():
+            res["skipped"][why] = res["skipped"].get(why, 0) + n
+        if r["created"]:
+            res["byGame"][key] = r["created"]
+    if res["created"]:
+        _log(data, "backfill_unders", created=res["created"], games=len(res["byGame"]))
+    return res
+
+
+def run_backfill_unders(ledger_file=None, tracker_file=None, dry_run: bool = True,
+                        now: Optional[datetime] = None, game_keys: Optional[list[str]] = None) -> dict:
+    """CLI entry: ``--dry-run`` computes on an in-memory copy and writes nothing."""
+    led = read_ledger(ledger_file)
+    tpath = tracker_path(tracker_file)
+    with _FileLock(tpath):
+        data = read_tracker(tpath)
+        res = backfill_unders(data, led, now=now, game_keys=game_keys)
+        if res["created"] and not dry_run:
+            write_tracker(data, tpath)
+    return {"ok": True, "dryRun": dry_run, "tracker": str(tpath), "integrity": INTEGRITY_HISTORICAL,
+            "origin": "backfill", **{k: v for k, v in res.items() if k != "byGame"},
+            "gamesWithNewPicks": len(res["byGame"])}
 
 
 def lock_late(data: dict, game_key: str, game: dict, frame, starters: Optional[set],
@@ -792,8 +932,12 @@ def run_settle(game_keys: Optional[list[str]] = None, tracker_file=None, cache_d
     return {"ok": True, "results": results}
 
 
-def summary(data: dict, version: Optional[str] = None, pool: str = "playable") -> dict:
-    picks = [p for p in data["picks"].values() if not version or p["v"] == version]
+def summary(data: dict, version: Optional[str] = None, pool: str = "playable",
+            integrity: Optional[str] = None) -> dict:
+    """Totals for one version. Historical-simulation picks are never part of
+    them; pass ``integrity=INTEGRITY_HISTORICAL`` to total those alone."""
+    picks = [p for p in data["picks"].values() if (not version or p["v"] == version)
+             and (p.get("ig") == INTEGRITY_HISTORICAL) == (integrity == INTEGRITY_HISTORICAL)]
     if pool == "playable":
         picks = [p for p in picks if not p.get("bad")]
     settled = [p for p in picks if p["status"] in (STATUS_WON, STATUS_LOST, STATUS_PUSH)]

@@ -8,6 +8,9 @@
     prop-model-tracker.py audit               # annotate pre-fix picks (integrity), idempotent
     prop-model-tracker.py compact-ledger      # drop line snapshots nothing reads (games > 3 days old)
     prop-model-tracker.py backfill --sport nba  # replay NBA v1+v2 picks from banked pre-tip DK captures (nba-v3 is live-only)
+    prop-model-tracker.py backfill-unders --sport nba [--dry-run] [--game KEY ...]
+                                              # nba-unders HISTORICAL SIMULATION from the nba-v1 picks' own captures
+                                              # (origin=backfill, integrity=historical_simulation; tipped games only)
     prop-model-tracker.py resolve  --id PICK --status void|won|lost|push --note TEXT   (manual verification)
 
 Game keys are ledger keys ``YYYYMMDD|TEAM|OPP`` (sorted team pair). All
@@ -30,7 +33,8 @@ from propmodel import tracker as T  # noqa: E402
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["lock", "settle", "backfill", "summary", "resolve", "audit", "compact-ledger"])
+    ap.add_argument("command", choices=["lock", "settle", "backfill", "backfill-unders", "summary", "resolve", "audit",
+                                        "compact-ledger"])
     ap.add_argument("--game", action="append", help="ledger game key (repeatable); default = all")
     ap.add_argument("--week", type=int)
     ap.add_argument("--event-id")
@@ -48,9 +52,14 @@ def main(argv=None) -> int:
     ap.add_argument("--cache-dir", default=str(HERE / "cache"))
     ap.add_argument("--sport", choices=["nfl", "nba"], default="nfl")
     ap.add_argument("--no-fetch", action="store_true", help="NBA: read cached box scores only")
+    ap.add_argument("--dry-run", action="store_true", help="backfill-unders: report what would be created, write nothing")
+    ap.add_argument("--now", help="backfill-unders: ISO clock override (only games tipped before it are replayed)")
     args = ap.parse_args(argv)
     if args.command == "compact-ledger":
         return compact_main(args)
+    if args.command == "backfill-unders" and args.sport != "nba":
+        print("backfill-unders is NBA only (--sport nba)", file=sys.stderr)
+        return 2
     if args.sport == "nba":
         return nba_main(args)
     ledger = Path(args.ledger) if args.ledger else None
@@ -155,9 +164,23 @@ def nba_main(args) -> int:
             if args.game_status and args.game and len(args.game) == 1:
                 status = {args.game[0]: args.game_status}
             out = N.run_settle(args.game, tracker_file=tracker, game_status=status, **kw)
+        elif args.command == "backfill-unders":
+            from propmodel.ledger import parse_iso
+            out = N.run_backfill_unders(ledger_file=ledger, tracker_file=tracker, dry_run=args.dry_run,
+                                        game_keys=args.game, now=parse_iso(args.now) if args.now else None)
+            if not args.dry_run and out.get("created"):
+                # settle the replayed games' new picks (box scores are final)
+                done = N.read_tracker(tracker)
+                keys = sorted({p["g"] for p in done["picks"].values()
+                               if p["v"] == N.UNDERS_VERSION and p.get("ig") == N.INTEGRITY_HISTORICAL
+                               and p["status"] in (N.STATUS_PENDING, N.STATUS_AWAITING)})
+                out["settle"] = N.run_settle(keys, tracker_file=tracker, **kw)["results"] if keys else []
         elif args.command == "summary":
             data = N.read_tracker(tracker)
-            out = {"ok": True, **{v: N.summary(data, v) for v in N.ALL_VERSIONS}}
+            out = {"ok": True, **{v: N.summary(data, v) for v in N.ALL_VERSIONS},
+                   # backfilled baseline: reported apart, never in the totals above
+                   N.INTEGRITY_HISTORICAL: {v: N.summary(data, v, integrity=N.INTEGRITY_HISTORICAL)
+                                            for v in N.BASELINE_VERSIONS}}
         else:
             print(f"{args.command} is not supported for --sport nba", file=sys.stderr)
             return 2

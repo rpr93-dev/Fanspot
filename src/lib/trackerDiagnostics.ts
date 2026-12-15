@@ -12,9 +12,13 @@
  *  - Game-clustered 95 % CI on ROI: cluster-robust (CR1) standard error of the
  *    ratio Σprofit/Σbets with one cluster per game (props in one game are
  *    correlated); suppressed below MIN_CI_GAMES games.
- *  - vs the no-model `unders` baseline (NFL): the version's bet against the
- *    unders record on the IDENTICAL prop (same game + player + stat + line,
- *    both playable and settled), ROI difference with a paired clustered CI.
+ *  - vs the no-model unders baseline (NFL `unders`, NBA `nba-unders`): the
+ *    version's bet against the baseline record on the IDENTICAL prop (same
+ *    game + player + stat + line, both playable and settled), ROI difference
+ *    with a paired clustered CI. In the prospective group a bet is only
+ *    matched to a baseline record that is itself prospective (verified, live,
+ *    locked before kickoff) — a replayed historical-simulation record never
+ *    enters a prospective comparison.
  *
  * Groups (never merged, never relabelled):
  *  - prospective: verified, kickoff after PROSPECTIVE_START, locked live
@@ -36,10 +40,10 @@ const PROSPECTIVE_START_MS = Date.parse(PROSPECTIVE_START)
 export const MIN_CI_GAMES = 10
 const Z95 = 1.959964
 
-/** Matched no-model baseline per sport. NBA has none: its compact store keeps
- *  only the chosen side's price, so an under at the locked price is unknown
- *  whenever a model picked the over. */
-export const DIAG_BASELINE: Record<TrackerSport, string | null> = { nfl: 'unders', nba: null }
+/** Matched no-model baseline per sport (the under at the locked price on
+ *  every priced prop). NBA's `nba-unders` stores both prices; games locked
+ *  before it existed carry a historical-simulation replay (excluded group). */
+export const DIAG_BASELINE: Record<TrackerSport, string | null> = { nfl: 'unders', nba: 'nba-unders' }
 
 export const INTEGRITY_LABELS: Record<string, { label: string; title: string }> = {
   in_sample_calibration: {
@@ -49,6 +53,10 @@ export const INTEGRITY_LABELS: Record<string, { label: string; title: string }> 
   in_sample_discovery: {
     label: 'In-sample (discovery window)',
     title: 'Games from the sample the rule was found on. Kept for audit, excluded from verified totals.',
+  },
+  historical_simulation: {
+    label: 'Historical simulation (replayed)',
+    title: 'Replayed after the fact from the identical props and DraftKings captures the models had already locked (the baseline did not exist yet). Mechanical and leakage-free, but not locked live: kept for audit and for development comparisons, excluded from verified totals and never prospective.',
   },
   unverified_pre_cutoff_fix: {
     label: 'Unverified (pre-fix)',
@@ -161,7 +169,7 @@ export interface TrackerDiagnostics {
 
 const propKey = (p: TrackerPick) => `${p.gameKey}|${p.player}|${p.stat}`
 
-function baselineBlock(bets: TrackerPick[], index: Map<string, TrackerPick>): DiagBaseline {
+function baselineBlock(bets: TrackerPick[], index: Map<string, TrackerPick>, prospectiveOnly = false): DiagBaseline {
   const a: { game: string; y: number }[] = []
   const b: { game: string; y: number }[] = []
   const d: { game: string; y: number }[] = []
@@ -169,6 +177,7 @@ function baselineBlock(bets: TrackerPick[], index: Map<string, TrackerPick>): Di
   for (const p of bets) {
     const q = index.get(propKey(p))
     if (!q || q.line !== p.line) continue
+    if (prospectiveOnly && ((q.integrity ?? 'verified') !== 'verified' || evalPeriod(q) !== 'prospective')) continue
     const pa = unitProfit(p)
     const pb = unitProfit(q)
     a.push({ game: p.gameKey, y: pa })
@@ -184,7 +193,7 @@ function baselineBlock(bets: TrackerPick[], index: Map<string, TrackerPick>): Di
   }
 }
 
-function row(stat: string, recs: TrackerPick[], index: Map<string, TrackerPick> | null): DiagRow {
+function row(stat: string, recs: TrackerPick[], index: Map<string, TrackerPick> | null, prospectiveOnly = false): DiagRow {
   const bets = recs.filter((p) => p.playable)
   const wins = bets.filter((p) => p.status === 'won').length
   const losses = bets.filter((p) => p.status === 'lost').length
@@ -193,7 +202,7 @@ function row(stat: string, recs: TrackerPick[], index: Map<string, TrackerPick> 
     stat, eligible: recs.length, bets: bets.length, wins, losses, pushes: bets.length - wins - losses,
     winPct: wins + losses ? wins / (wins + losses) : null,
     roi: roi.value, roiLo: roi.lo, roiHi: roi.hi, games: roi.games,
-    baseline: index ? baselineBlock(bets, index) : null,
+    baseline: index ? baselineBlock(bets, index, prospectiveOnly) : null,
   }
 }
 
@@ -236,8 +245,9 @@ export function computeDiagnostics(picks: TrackerPick[], opts: {
   for (const [key, all] of buckets) {
     const recs = all.filter(settled)
     const ig = key.startsWith('excluded:') ? key.slice('excluded:'.length) : null
-    const rows = stats.map((st) => row(st, recs.filter((p) => p.stat === st), index)).filter((r) => r.eligible > 0)
-    rows.push(row('all', recs, index))
+    const pros = key === 'prospective'
+    const rows = stats.map((st) => row(st, recs.filter((p) => p.stat === st), index, pros)).filter((r) => r.eligible > 0)
+    rows.push(row('all', recs, index, pros))
     groups.push({
       key,
       label: ig ? integrityLabel(ig) : key === 'prospective' ? 'Prospective' : '2026 development-informed',
@@ -262,7 +272,7 @@ export function computeDiagnostics(picks: TrackerPick[], opts: {
       ? null
       : baseVersion === version
         ? 'This is the no-model baseline itself.'
-        : 'No no-model unders baseline is tracked for NBA: the NBA store keeps only the chosen side’s price, so the under at the locked price is unknown whenever a model picked the over.',
+        : 'No no-model unders baseline is tracked for this sport.',
     minCiGames: MIN_CI_GAMES,
     groups,
   }

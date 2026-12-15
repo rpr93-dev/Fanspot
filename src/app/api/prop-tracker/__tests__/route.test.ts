@@ -179,6 +179,35 @@ describe('/api/prop-tracker', () => {
     expect(bad.status).toBe(400)
   })
 
+  it('NBA: nba-unders is served with both prices; replayed picks keep their own origin/lock time and stay out of verified totals', async () => {
+    const { gzipSync } = await import('zlib')
+    const G = '20270114|BOS|NYK'
+    nbaGz = gzipSync(JSON.stringify({
+      version: 2, sport: 'NBA',
+      games: { [G]: { kickoff: '2027-01-15T00:30:00+00:00', teams: ['BOS', 'NYK'], origin: 'live',
+        predictionAt: '2027-01-14T23:30:00+00:00', oddsAt: '2027-01-14T23:30:00+00:00', lockedAt: '2027-01-14T23:30:00+00:00' } },
+      picks: {
+        u1: { v: 'nba-unders', g: G, player: 'A', pid: '1', team: 'BOS', stat: 'points', proj: 21.2, side: 'under',
+          line: 22.5, odds: -110, ov: -110, un: -110, status: 'won', actual: 18 },
+        u2: { v: 'nba-unders', g: G, player: 'B', pid: '2', team: 'NYK', stat: 'threes', proj: 2.3, side: 'under',
+          line: 1.5, odds: -150, ov: 120, un: -150, status: 'lost', actual: 2,
+          o: 'backfill', ig: 'historical_simulation', la: '2027-01-20T10:00:00+00:00' },
+      },
+      byGame: {}, log: [],
+    }))
+    const { GET, __clearTrackerMemo } = await import('../route')
+    __clearTrackerMemo()
+    const j = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-unders&scope=all&verified=0'))).json()
+    expect(j.filter.version).toBe('nba-unders')
+    const byPlayer = Object.fromEntries(j.history.rows.map((r: any) => [r.player, r]))
+    expect(byPlayer.A).toMatchObject({ side: 'under', odds: -110, overOdds: -110, underOdds: -110, origin: 'live', integrity: 'verified', lockedAt: '2027-01-14T23:30:00+00:00' })
+    expect(byPlayer.B).toMatchObject({ overOdds: 120, underOdds: -150, origin: 'backfill', integrity: 'historical_simulation', lockedAt: '2027-01-20T10:00:00+00:00' })
+    const verified = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-unders&scope=all'))).json()
+    expect(verified.history.total).toBe(1)
+    expect(verified.summary.wins).toBe(1)
+    expect(verified.meta.totals.unverifiedKinds).toEqual(['historical_simulation'])
+  })
+
   it('POST rejects bad actions and keys', async () => {
     const { POST } = await import('../route')
     expect((await POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ action: 'bet', team: 'A', opponent: 'B', eventDate: '20261129' }) }))).status).toBe(400)

@@ -47,7 +47,7 @@ def run_scenarios(N, v3_inputs=None) -> dict:
     return {"live": live, "backfill": back}
 
 
-def strip(data: dict, drop=("nba-v3",)) -> dict:
+def strip(data: dict, drop=("nba-v3", "nba-unders")) -> dict:
     keep = {k: p for k, p in data["picks"].items() if p["v"] not in drop}
     return {"games": data["games"], "picks": keep,
             "byGame": {g: [i for i in ids if i in keep] for g, ids in data["byGame"].items()}}

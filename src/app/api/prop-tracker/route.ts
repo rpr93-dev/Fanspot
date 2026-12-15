@@ -83,11 +83,14 @@ export function expandNbaPicks(raw: any): TrackerPick[] {
       id, modelVersion: p.v, season: nbaSeason(kickoff), week: null, weekStart: nbaWeekStart(kickoff),
       gameKey: p.g, teams: g.teams, kickoff, player: p.player, team: p.team ?? null, stat: p.stat,
       projection: Number(p.proj), side: p.side ?? null, line: p.line ?? null, odds: p.odds ?? null,
+      // both prices: only the nba-unders baseline stores them (ov/un)
+      overOdds: p.ov ?? null, underOdds: p.un ?? null,
       book: 'DraftKings', predictionAt: p.pa ?? g.predictionAt ?? kickoff, oddsAt: p.oa ?? g.oddsAt ?? null,
-      lockedAt: g.lockedAt ?? kickoff, stake: 100,
+      // per-pick lock time / origin: nba-unders added after the game was first locked, or replayed (backfill)
+      lockedAt: p.la ?? g.lockedAt ?? kickoff, stake: 100,
       confidence: { pWin: p.pw ?? null, ev: p.ev ?? null },
       playable: !p.bad, invalidReasons: Array.isArray(p.bad) ? p.bad : [], headline: false,
-      origin: g.origin ?? 'live', excluded: null, status: p.status, actual: p.actual ?? null,
+      origin: p.o ?? g.origin ?? 'live', excluded: null, status: p.status, actual: p.actual ?? null,
       settledAt: null, settlement: st ? { source: st.src ?? null, note: st.note ?? null } : null,
       // shadow rules stamp games from their discovery window as in-sample
       integrity: typeof p.ig === 'string' ? p.ig : 'verified',

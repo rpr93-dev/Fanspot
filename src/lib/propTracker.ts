@@ -53,7 +53,7 @@ export interface TrackerPick {
   settledAt: string | null
   settlement?: { source?: string | null; note?: string | null } | null
   corrections?: unknown[]
-  /** 'verified' | 'unverified_pre_cutoff_fix' — annotation, never a deletion (tracker.py CUTOFF_POLICY). */
+  /** 'verified' | 'unverified_pre_cutoff_fix' | 'in_sample_*' | 'historical_simulation' — annotation, never a deletion (tracker.py CUTOFF_POLICY). */
   integrity?: string
   annotations?: { at: string; field: string; to: string; reason: string }[]
 }
@@ -183,9 +183,10 @@ export const TRACKED_STAT_LABELS: Record<string, string> = {
 /** Per-sport tracker config: the NFL and NBA models are separate, but the
  *  simulated-performance panel renders both identically from this table.
  *  `versions` is also the set /api/prop-tracker serves. NFL `v6` and NBA
- *  `nba-v1` are deliberately absent: the Python tracker still locks them (V7
- *  and nba-ast are built on them; their frozen history is kept as research
- *  baselines in the store) but they are no longer displayed. */
+ *  `nba-v1` are deliberately absent: the Python tracker still locks them (V7,
+ *  nba-ast and the nba-unders baseline's props are built on them; their frozen
+ *  history is kept as research baselines in the store) but they are no longer
+ *  displayed. */
 export type TrackerSport = 'nfl' | 'nba'
 export const TRACKER_SPORTS: Record<TrackerSport, {
   versions: { v: string; label: string; title: string }[]
@@ -207,6 +208,7 @@ export const TRACKER_SPORTS: Record<TrackerSport, {
   nba: {
     versions: [
       { v: 'nba-v2', label: 'V2 (standard)', title: 'Player-specific priors + longer rate memory, market-anchored selection with an EV gate' },
+      { v: 'nba-unders', label: 'All unders (baseline)', title: 'No model: the under at the locked price on every prop the models priced, from the same DraftKings capture. V2 has to beat this on the identical props to count as better. Picks replayed for games locked before this baseline existed are a historical simulation and are excluded from verified totals.' },
       { v: 'nba-ast', label: 'Assists (test)', title: 'Unproven hypothesis under test: assists only, the original (V1) model\'s probability blended with the DraftKings price by a frozen formula, played at EV >= 4%. Only games after Dec 14 2026 count as verified.' },
       { v: 'nba-v3', label: 'V3 minutes (test)', title: 'V2 plus a minutes forecast that reads the official NBA injury report (teammates ruled out) and the pregame spread. In research it forecast minutes better than V2 (about 0.24 min less error on 2026-27 games) and was closer to the DraftKings closing price, but still less accurate than the price and with no measurable ROI gain. Same prices and pick rule as V2. Live locks only: only games after Dec 14 2026 count.' },
       { v: 'nba-starter', label: 'New starters (test)', title: 'Unproven hypothesis under test: over on points / threes for a player confirmed in tonight\'s starting five whom the model still treats as a bench player, at a price captured after lineups post (within 60 min of tip). Empty until lineups are available that early.' },

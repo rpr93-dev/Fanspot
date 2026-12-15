@@ -153,7 +153,7 @@ def test_default_live_inputs_skip_without_network_or_pdfplumber(monkeypatch, tmp
     s = N.lock_game(data, KEY, fixture_game(), _frame(), now=LOCK1, origin="live",
                     v3_inputs=V.LiveV3Inputs(tmp_path))
     assert s["v3"]["skipped"] == V.SKIP_REPORT and s["v3"]["report"]["error"] == "pdfplumber_missing"
-    assert {p["v"] for p in data["picks"].values()} == {"nba-v1", "nba-v2", "nba-ast"}
+    assert {p["v"] for p in data["picks"].values()} == {"nba-v1", "nba-v2", "nba-ast", "nba-unders"}
 
 
 def test_shadow_registration():
