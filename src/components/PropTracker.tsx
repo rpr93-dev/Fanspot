@@ -16,6 +16,8 @@ const REASON_LABEL: Record<string, string> = {
   missing_recorded_odds: 'Prediction existed but no DraftKings odds were recorded before kickoff',
 }
 import { formatPrice } from '@/lib/propEdge'
+import { INTEGRITY_LABELS, integrityLabel } from '@/lib/trackerDiagnostics'
+import { TrackerDiagnosticsPanel } from '@/components/TrackerDiagnosticsPanel'
 
 /**
  * Simulated performance tracker shown above the NFL and NBA Prop Model tables
@@ -37,7 +39,9 @@ interface TrackerResponse {
     trackingStart: string | null
     versions: string[]
     latestWeekStart: string | null
-    totals: { recorded: number; live: number; backfill: number; excludedMissingOdds: number; excludedWithResult: number; unverified?: number }
+    totals: { recorded: number; live: number; backfill: number; excludedMissingOdds: number; excludedWithResult: number; unverified?: number; unverifiedKinds?: string[] }
+    /** Evaluation period of the picks behind the summary. */
+    periods?: { prospective: number; development: number }
   }
 }
 
@@ -149,6 +153,7 @@ export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColo
   const [stake, setStake] = useState(100)
   const [stakeText, setStakeText] = useState('100')
   const [open, setOpen] = useState(false)
+  const [diagOpen, setDiagOpen] = useState(false)
   const [page, setPage] = useState(0)
   const [data, setData] = useState<TrackerResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -187,6 +192,15 @@ export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColo
     { k: 'Settled', v: String(s.settled), t: 'Won + lost + pushed' },
     { k: 'Pending', v: `${s.pending + s.awaiting}`, t: `${s.pending} pending, ${s.awaiting} awaiting verification · $${s.pendingExposure.toFixed(0)} exposure` },
   ] : [], [s])
+
+  const per = data?.meta.periods
+  const periodBadge = !per || per.prospective + per.development === 0 ? null
+    : per.prospective === 0
+      ? { text: '2026 · development-informed', title: '2026 to date was used to design and diagnose these models: a development check, not an unseen test. Prospective results start with games after Dec 14 2026 23:41 UTC.' }
+      : per.development === 0
+        ? { text: 'Prospective', title: 'Verified picks locked live before kickoff for games after Dec 14 2026 23:41 UTC.' }
+        : { text: `Mixed: ${per.prospective} prospective · ${per.development} development-informed`, title: 'This range mixes prospective picks (games after Dec 14 2026 23:41 UTC) with development-informed 2026 picks. Open Diagnostics to see them separately.' }
+  const kinds = data?.meta.totals.unverifiedKinds ?? []
 
   if (error && !data) {
     return (
@@ -232,6 +246,9 @@ export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColo
       <div className="grid gap-3 lg:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] items-start">
         <div>
           <p className="text-[11px] text-fs-muted-2">Net profit / loss {loading ? '· updating…' : ''}</p>
+          {periodBadge ? (
+            <p className="mt-0.5 text-[10px] uppercase tracking-wide text-fs-muted" title={periodBadge.title}>{periodBadge.text}</p>
+          ) : null}
           <p className={`text-3xl font-bold font-mono tabular-nums ${tone(s?.net ?? null)}`} aria-live="polite">{s ? money(s.net) : '—'}</p>
           <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5">
             {tiles.map((tl) => (
@@ -268,13 +285,19 @@ export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColo
         {data && data.meta.totals.excludedMissingOdds > 0 ? <> · {data.meta.totals.excludedMissingOdds} prediction{data.meta.totals.excludedMissingOdds === 1 ? '' : 's'} had no recorded odds and are excluded</> : null}
         {pool === 'all' ? ' · includes invalidated picks (not part of the default simulation)' : ''}
         {data && (data.meta.totals.unverified ?? 0) > 0 ? (
-          <> · {data.meta.totals.unverified} pick{data.meta.totals.unverified === 1 ? '' : 's'} flagged <span title={version === 'v7' ? "Games inside the window V7's calibration was fitted on (2026 weeks 6-13) are in-sample: kept for audit, excluded from verified totals." : "Locked from a pre-game snapshot produced before the 2026-12 data-cutoff fix: the projection may have included the target week's own stats. Kept for audit, excluded from verified totals."}>{version === 'v7' ? 'in-sample (calibration window)' : 'unverified (pre-fix)'}</span>{verified === '1' ? ' and excluded' : ' — included in these totals'}</>
+          <> · {data.meta.totals.unverified} pick{data.meta.totals.unverified === 1 ? '' : 's'} flagged <span title={kinds.map((k) => INTEGRITY_LABELS[k]?.title ?? k).join(' ') || 'Not a verified record.'}>{kinds.length ? kinds.map((k) => integrityLabel(k).toLowerCase()).join(' / ') : 'not verified'}</span>{verified === '1' ? ' and excluded' : ' — included in these totals'}</>
         ) : null}
       </p>
 
-      <button type="button" aria-expanded={open} aria-controls="prop-tracker-history" onClick={() => setOpen((o) => !o)} className="mt-2 text-[11px] text-fs-gold hover:underline">
-        {open ? 'Hide' : 'Show'} pick history{data ? ` (${data.history.total})` : ''}
-      </button>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+        <button type="button" aria-expanded={diagOpen} aria-controls={`prop-tracker-diag-${sport}`} onClick={() => setDiagOpen((o) => !o)} className="text-[11px] text-fs-gold hover:underline">
+          {diagOpen ? 'Hide' : 'Show'} diagnostics by stat
+        </button>
+        <button type="button" aria-expanded={open} aria-controls="prop-tracker-history" onClick={() => setOpen((o) => !o)} className="text-[11px] text-fs-gold hover:underline">
+          {open ? 'Hide' : 'Show'} pick history{data ? ` (${data.history.total})` : ''}
+        </button>
+      </div>
+      {diagOpen ? <TrackerDiagnosticsPanel id={`prop-tracker-diag-${sport}`} sport={sport} version={version} scope={scope} teamColor={teamColor} /> : null}
       {open && data ? (
         <div id="prop-tracker-history" className="mt-2 overflow-x-auto">
           <table className="w-full text-[11px] tabular-nums">

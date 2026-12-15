@@ -41,14 +41,14 @@ describe('/api/prop-tracker', () => {
     setPicks([
       { ...base, id: 'a', modelVersion: 'v3', player: 'A', status: 'won', odds: -110, playable: true },
       { ...base, id: 'b', modelVersion: 'v3', player: 'B', status: 'lost', odds: -110, playable: true },
-      { ...base, id: 'c', modelVersion: 'v4', player: 'A', status: 'won', odds: 120, playable: true },
-      { ...base, id: 'd', modelVersion: 'v4', player: 'B', status: 'lost', odds: -110, playable: false, invalidReasons: ['below_ev_threshold'] },
+      { ...base, id: 'c', modelVersion: 'unders', player: 'A', status: 'won', odds: 120, playable: true },
+      { ...base, id: 'd', modelVersion: 'unders', player: 'B', status: 'lost', odds: -110, playable: false, invalidReasons: ['below_ev_threshold'] },
     ])
   })
 
   it('validates query params', async () => {
     const { GET } = await import('../route')
-    for (const q of ['version=v9', 'scope=year', 'pool=x', 'stat=tds', 'side=both', 'stake=-5']) {
+    for (const q of ['version=v9', 'version=v6', 'version=v4', 'sport=nba&version=nba-v1', 'scope=year', 'pool=x', 'stat=tds', 'side=both', 'stake=-5']) {
       const res = await GET(new Request(`http://x/api/prop-tracker?${q}`))
       expect(res.status).toBe(400)
     }
@@ -61,11 +61,11 @@ describe('/api/prop-tracker', () => {
     expect(v3.summary.wins).toBe(1)
     expect(v3.summary.losses).toBe(1)
     expect(v3.summary.net).toBeCloseTo(-9.09, 2)
-    const v4 = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all'))).json()
-    expect(v4.summary.settled).toBe(1)
-    expect(v4.summary.net).toBe(120)
-    const v4all = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&pool=all'))).json()
-    expect(v4all.summary.settled).toBe(2)
+    const un = await (await GET(new Request('http://x/api/prop-tracker?version=unders&scope=all'))).json()
+    expect(un.summary.settled).toBe(1)
+    expect(un.summary.net).toBe(120)
+    const unAll = await (await GET(new Request('http://x/api/prop-tracker?version=unders&scope=all&pool=all'))).json()
+    expect(unAll.summary.settled).toBe(2)
   })
 
   it('unverified pre-fix picks are excluded unless verified=0', async () => {
@@ -82,21 +82,48 @@ describe('/api/prop-tracker', () => {
     expect(b.summary.wins).toBe(2)
   })
 
-  it('accepts v6 as its own version without mixing others', async () => {
+  it('stored V6 picks are not displayed and never mix into V7', async () => {
     const { GET, __clearTrackerMemo } = await import('../route')
     setPicks([
-      { ...base, id: 'v6a', modelVersion: 'v6', player: 'A', status: 'won', odds: -110, playable: true },
-      { ...base, id: 'v5a', modelVersion: 'v5', player: 'B', status: 'lost', odds: -110, playable: true },
+      { ...base, id: 'v6a', modelVersion: 'v6', player: 'A', status: 'lost', odds: -110, playable: true },
+      { ...base, id: 'v7a', modelVersion: 'v7', player: 'A', status: 'won', odds: -110, playable: true },
     ])
     __clearTrackerMemo()
-    const j = await (await GET(new Request('http://x/api/prop-tracker?version=v6&scope=all'))).json()
+    const j = await (await GET(new Request('http://x/api/prop-tracker?scope=all'))).json()
+    expect(j.filter.version).toBe('v7')
     expect(j.summary.wins).toBe(1)
     expect(j.summary.losses).toBe(0)
+    expect(j.meta.versions).toEqual(['v7'])
+    expect((await GET(new Request('http://x/api/prop-tracker?version=v6&scope=all'))).status).toBe(400)
+  })
+
+  it('labels the evaluation period and integrity kinds; diagnostics only on request', async () => {
+    const { GET, __clearTrackerMemo } = await import('../route')
+    const later = { kickoff: '2026-12-21T18:00:00+00:00', lockedAt: '2026-12-21T16:00:00+00:00', weekStart: '2026-12-15', gameKey: '20261221|DET|GB' }
+    setPicks([
+      { ...base, id: 'a', modelVersion: 'v7', player: 'A', status: 'won', odds: -110, playable: true },
+      { ...base, ...later, id: 'b', modelVersion: 'v7', player: 'B', status: 'lost', odds: -110, playable: true },
+      { ...base, id: 'c', modelVersion: 'v7', player: 'C', status: 'won', odds: -110, playable: true, integrity: 'in_sample_calibration' },
+      { ...base, id: 'u', modelVersion: 'unders', player: 'A', side: 'under', status: 'lost', odds: -110, playable: true },
+    ])
+    __clearTrackerMemo()
+    const plain = await (await GET(new Request('http://x/api/prop-tracker?version=v7&scope=all'))).json()
+    expect(plain.diagnostics).toBeUndefined()
+    expect(plain.meta.periods).toEqual({ prospective: 1, development: 1 })
+    expect(plain.meta.totals.unverifiedKinds).toEqual(['in_sample_calibration'])
+    const d = (await (await GET(new Request('http://x/api/prop-tracker?version=v7&scope=all&diagnostics=1&stat=receptions&verified=0'))).json()).diagnostics
+    expect(d.baselineVersion).toBe('unders')
+    expect(d.groups.map((g: any) => g.key)).toEqual(['prospective', 'development', 'excluded:in_sample_calibration'])
+    const all = (g: any) => g.rows.find((r: any) => r.stat === 'all')
+    expect(all(d.groups[0])).toMatchObject({ bets: 1, losses: 1 }) // live, locked before a kickoff after the boundary
+    expect(all(d.groups[1])).toMatchObject({ bets: 1, wins: 1 })
+    expect(all(d.groups[1]).baseline).toMatchObject({ n: 1, diff: expect.closeTo(100 / 110 + 1, 9) })
+    expect(all(d.groups[2])).toMatchObject({ bets: 1 }) // stat/verified chips do not apply
   })
 
   it('stake rescales the response only', async () => {
     const { GET } = await import('../route')
-    const j = await (await GET(new Request('http://x/api/prop-tracker?version=v4&scope=all&stake=10'))).json()
+    const j = await (await GET(new Request('http://x/api/prop-tracker?version=unders&scope=all&stake=10'))).json()
     expect(j.summary.net).toBe(12)
     expect(JSON.parse(trackerJson).picks.c.stake).toBe(100)
   })
@@ -136,8 +163,9 @@ describe('/api/prop-tracker', () => {
     expect(j.filter.version).toBe('nba-v2')
     expect(j.summary.wins).toBe(1) // p2 is not playable
     expect(j.history.rows[0]).toMatchObject({ player: 'A', stat: 'points', season: 2027, weekStart: '2027-01-11', origin: 'backfill' })
-    const v1 = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v1&scope=all'))).json()
-    expect(v1.summary.net).toBe(120)
+    // nba-v1 stays in the store but is no longer displayed or served
+    expect((await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v1&scope=all'))).status).toBe(400)
+    expect(j.meta.versions).not.toContain('nba-v1')
     // nba-v3 is a shadow version: served on request, never the default
     const v3 = await (await GET(new Request('http://x/api/prop-tracker?sport=nba&version=nba-v3&scope=all'))).json()
     expect(v3.summary.net).toBe(120)

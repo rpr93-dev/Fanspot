@@ -4,17 +4,22 @@ import fs from 'fs/promises'
 import { gunzipSync } from 'zlib'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { MODEL_DIR, PYTHON, runModelCli } from '@/lib/propModel'
-import { filterPicks, latestWeek, summarize, type TrackerFilter, type TrackerPick } from '@/lib/propTracker'
+import { filterPicks, latestWeek, summarize, TRACKER_SPORTS, type TrackerFilter, type TrackerPick } from '@/lib/propTracker'
+import { computeDiagnostics, evalPeriod, type TrackerDiagnostics } from '@/lib/trackerDiagnostics'
 
 /**
  * Simulated betting tracker (SIMULATION ONLY — no wagering of any kind).
  *
- * GET /api/prop-tracker?sport=nfl|nba&version=v6|v7|v3|nba-v1|nba-v2|nba-v3&scope=week|season|all&pool=playable|headline|all
- *                      &stat=all|passing_yards|...&side=all|over|under&stake=100
- *                      &weekStart=YYYY-MM-DD&season=2026&offset=0&limit=50
- *   -> { summary, history: { total, offset, rows }, meta }
+ * GET /api/prop-tracker?sport=nfl|nba&version=<TRACKER_SPORTS versions>&scope=week|season|all
+ *                      &pool=playable|headline|all&stat=all|passing_yards|...&side=all|over|under
+ *                      &stake=100&weekStart=YYYY-MM-DD&season=2026&offset=0&limit=50&diagnostics=1
+ *   -> { summary, history: { total, offset, rows }, meta, diagnostics? }
  *   Reads prop-model/tracker/tracker.json directly. Every figure is derived
  *   from the immutable recorded line/odds/status at the requested stake.
+ *   Only the displayed versions are served (TRACKER_SPORTS): NFL v6 and NBA
+ *   nba-v1 are still locked and stored, just not shown. `diagnostics=1` adds
+ *   the read-only per-stat block (src/lib/trackerDiagnostics.ts) for the
+ *   version + time range; it ignores the stat/side/pool/verified filters.
  *
  * POST /api/prop-tracker { action: 'lock'|'settle', team, opponent, eventDate, week?, eventId? }
  *   Shells out to prop-model-tracker.py, which derives picks ONLY from
@@ -30,20 +35,24 @@ const TRACKER_PATHS: Record<Sport, string> = {
   nba: path.join(MODEL_DIR, 'tracker', 'tracker-nba.json.gz'),
 }
 const MAX_LIMIT = 200
+/** Served = displayed versions (TRACKER_SPORTS in src/lib/propTracker.ts). */
 const VERSIONS: Record<Sport, Set<string>> = {
-  nfl: new Set(['v3', 'v4', 'v5', 'v6', 'v7', 'unders', 'jump']),
-  nba: new Set(['nba-v1', 'nba-v2', 'nba-ast', 'nba-starter', 'nba-v3']),
+  nfl: new Set(TRACKER_SPORTS.nfl.versions.map((o) => o.v)),
+  nba: new Set(TRACKER_SPORTS.nba.versions.map((o) => o.v)),
 }
-const DEFAULT_VERSION: Record<Sport, string> = { nfl: 'v7', nba: 'nba-v2' }
+const DEFAULT_VERSION: Record<Sport, string> = { nfl: TRACKER_SPORTS.nfl.defaultVersion, nba: TRACKER_SPORTS.nba.defaultVersion }
 const STATS: Record<Sport, Set<string>> = {
-  nfl: new Set(['all', 'passing_yards', 'rushing_yards', 'receiving_yards', 'receptions']),
-  nba: new Set(['all', 'points', 'rebounds', 'assists', 'threes']),
+  nfl: new Set(['all', ...TRACKER_SPORTS.nfl.stats]),
+  nba: new Set(['all', ...TRACKER_SPORTS.nba.stats]),
 }
 
 const memo: Partial<Record<Sport, { mtimeMs: number; picks: TrackerPick[] }>> = {}
+/** Diagnostics per (sport, store mtime, version, range); dropped when the store changes. */
+const diagMemo = new Map<string, TrackerDiagnostics>()
+const DIAG_MAX = 64
 
 /** Test hook. */
-export function __clearTrackerMemo(): void { delete memo.nfl; delete memo.nba }
+export function __clearTrackerMemo(): void { delete memo.nfl; delete memo.nba; diagMemo.clear() }
 
 /** ET (UTC-5 approx) calendar helpers, mirroring tracker_nba.py. */
 function etDate(iso: string): Date {
@@ -150,6 +159,19 @@ export async function GET(request: Request) {
   const excluded = versionPicks.filter((p) => p.excluded)
   const excludedSettled = excluded.filter((p) => p.actual != null)
   const sorted = [...rows].sort((a, b) => (a.kickoff < b.kickoff ? 1 : a.kickoff > b.kickoff ? -1 : a.player.localeCompare(b.player)))
+  // Evaluation period of the picks behind the summary (development-informed vs prospective).
+  const periods = { prospective: 0, development: 0 }
+  for (const p of rows) periods[evalPeriod(p)]++
+  let diagnostics: TrackerDiagnostics | undefined
+  if (sp.get('diagnostics') === '1') {
+    const key = `${sport}|${memo[sport]?.mtimeMs ?? 0}|${version}|${scope}|${scope === 'week' ? weekStart : ''}|${scope === 'season' ? season : ''}`
+    diagnostics = diagMemo.get(key)
+    if (!diagnostics) {
+      diagnostics = computeDiagnostics(all, { sport, version, stats: TRACKER_SPORTS[sport].stats, scope, weekStart, season })
+      if (diagMemo.size >= DIAG_MAX) diagMemo.clear()
+      diagMemo.set(key, diagnostics)
+    }
+  }
   return NextResponse.json({
     simulation: true,
     sport,
@@ -158,7 +180,7 @@ export async function GET(request: Request) {
     history: { total: sorted.length, offset, rows: sorted.slice(offset, offset + limit) },
     meta: {
       trackingStart,
-      versions: Array.from(new Set(all.map((p) => p.modelVersion))).sort(),
+      versions: Array.from(new Set(all.map((p) => p.modelVersion))).filter((v) => VERSIONS[sport].has(v)).sort(),
       weeks: Array.from(new Set(versionPicks.map((p) => p.weekStart))).sort().reverse(),
       seasons: Array.from(new Set(versionPicks.map((p) => p.season))).sort().reverse(),
       latestWeekStart: latest.weekStart,
@@ -169,8 +191,12 @@ export async function GET(request: Request) {
         excludedMissingOdds: excluded.length,
         excludedWithResult: excludedSettled.length,
         unverified: versionPicks.filter((p) => p.integrity !== 'verified').length,
+        // which kinds those are (in-sample calibration / discovery window / pre-fix)
+        unverifiedKinds: Array.from(new Set(versionPicks.map((p) => p.integrity).filter((i): i is string => !!i && i !== 'verified'))).sort(),
       },
+      periods,
     },
+    ...(diagnostics ? { diagnostics } : {}),
   })
 }
 
