@@ -40,7 +40,7 @@ interface TrackerResponse {
     versions: string[]
     latestWeekStart: string | null
     totals: { recorded: number; live: number; backfill: number; excludedMissingOdds: number; excludedWithResult: number; unverified?: number; unverifiedKinds?: string[] }
-    /** Evaluation period of the picks behind the summary. */
+    /** Evaluation period of the settled picks behind the summary. */
     periods?: { prospective: number; development: number }
   }
 }

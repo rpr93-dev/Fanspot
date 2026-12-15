@@ -18,7 +18,11 @@ const pct = (v: number | null, d = 1) => (v == null ? '—' : `${v > 0 ? '+' : v
 const plain = (v: number | null, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
 const pts = (v: number | null) => (v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(1)}`)
 const ci = (lo: number | null, hi: number | null, f: (v: number | null) => string) => (lo == null || hi == null ? 'too few games' : `${f(lo)} to ${f(hi)}`)
-const tone = (v: number | null) => (v == null || v === 0 ? 'text-fs-text' : v > 0 ? 'text-fs-turf' : 'text-fs-red')
+/** Colour follows the displayed (rounded) value, so "+0.0" is never green. */
+const tone = (v: number | null) => {
+  const r = v == null ? 0 : Math.round(v * 1000)
+  return r === 0 ? 'text-fs-text' : r > 0 ? 'text-fs-turf' : 'text-fs-red'
+}
 
 const GLOSSARY = (baseline: boolean, minGames: number) => [
   { term: 'Bets / eligible', meaning: 'Settled bets the version actually made vs every priced prop it recorded a pick for on a settled game (bets plus the picks it passed on). Rule-based test lines record only their hits, so for them the two match.' },
@@ -28,7 +32,7 @@ const GLOSSARY = (baseline: boolean, minGames: number) => [
   { term: '95% CI', meaning: `Game-clustered 95% interval for ROI: picks from one game move together, so each game counts as one unit (cluster-robust standard error). Shown only with at least ${minGames} games. An interval that includes 0 means the result is consistent with no edge.` },
   ...(baseline ? [
     { term: 'Unders ROI', meaning: 'ROI of the no-model baseline (bet every under at the locked price) on exactly the same props, same line, as this version’s bets.' },
-    { term: 'Diff', meaning: 'This version’s ROI minus the unders baseline on those identical props, in percentage points, with a paired game-clustered 95% interval. This is the comparison that matters: beating zero is easy when unders win; beating the baseline is not.' },
+    { term: 'Diff', meaning: 'This version’s ROI minus the unders baseline on those identical props, in percentage points, with a paired game-clustered 95% interval. This is the comparison that matters: beating zero is easy when unders win; beating the baseline is not. 0.0 pts with an interval of 0.0 to 0.0 means the version bet the same under as the baseline on every matched prop (hover a cell for the same-side count).' },
   ] : []),
   { term: 'Prospective', meaning: 'Verified picks locked live before kickoff for games after Dec 14 2026 23:41 UTC. The only results the models were not designed or diagnosed on.' },
   { term: 'Development-informed', meaning: '2026 results up to that point. They were used to build and diagnose these models, so treat them as a development check, not an unseen test.' },
@@ -62,7 +66,7 @@ function GroupTable({ g, baseline, version }: { g: DiagGroup; baseline: boolean;
               <tr>
                 <th scope="col" className="font-normal px-1.5 py-1">Stat</th>
                 <th scope="col" className="font-normal px-1.5 py-1 whitespace-nowrap" title="Settled bets made / priced props recorded on settled games">Bets / eligible</th>
-                <th scope="col" className="font-normal px-1.5 py-1" title="Wins-losses-pushes on settled bets">W-L-P</th>
+                <th scope="col" className="font-normal px-1.5 py-1 whitespace-nowrap" title="Wins-losses-pushes on settled bets">W-L-P</th>
                 <th scope="col" className="font-normal px-1.5 py-1 whitespace-nowrap" title="Wins / (wins + losses)">Win %</th>
                 <th scope="col" className="font-normal px-1.5 py-1" title="Profit per dollar staked at the locked price">ROI</th>
                 <th scope="col" className="font-normal px-1.5 py-1 whitespace-nowrap" title="Game-clustered 95% interval for ROI">95% CI</th>
@@ -151,7 +155,7 @@ export function TrackerDiagnosticsPanel({ sport, version, scope, teamColor, id }
               : data.baselineNote}
             {' '}Uses the time range above; ignores the stat, side, pool and integrity filters.{loading ? ' Updating…' : ''}
           </p>
-          <div className="grid gap-2 xl:grid-cols-2">
+          <div className="grid gap-2">
             {data.groups.map((g) => <GroupTable key={g.key} g={g} baseline={baseline} version={version} />)}
           </div>
         </>

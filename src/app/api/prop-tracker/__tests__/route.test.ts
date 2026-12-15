@@ -110,6 +110,10 @@ describe('/api/prop-tracker', () => {
     const plain = await (await GET(new Request('http://x/api/prop-tracker?version=v7&scope=all'))).json()
     expect(plain.diagnostics).toBeUndefined()
     expect(plain.meta.periods).toEqual({ prospective: 1, development: 1 })
+    setPicks([...Object.values(JSON.parse(trackerJson).picks), { ...base, ...later, id: 'e', modelVersion: 'v7', player: 'E', status: 'pending', odds: -110, playable: true }])
+    __clearTrackerMemo()
+    const pend = await (await GET(new Request('http://x/api/prop-tracker?version=v7&scope=all'))).json()
+    expect(pend.meta.periods).toEqual({ prospective: 1, development: 1 }) // pending picks do not count
     expect(plain.meta.totals.unverifiedKinds).toEqual(['in_sample_calibration'])
     const d = (await (await GET(new Request('http://x/api/prop-tracker?version=v7&scope=all&diagnostics=1&stat=receptions&verified=0'))).json()).diagnostics
     expect(d.baselineVersion).toBe('unders')

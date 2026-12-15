@@ -159,9 +159,10 @@ export async function GET(request: Request) {
   const excluded = versionPicks.filter((p) => p.excluded)
   const excludedSettled = excluded.filter((p) => p.actual != null)
   const sorted = [...rows].sort((a, b) => (a.kickoff < b.kickoff ? 1 : a.kickoff > b.kickoff ? -1 : a.player.localeCompare(b.player)))
-  // Evaluation period of the picks behind the summary (development-informed vs prospective).
+  // Evaluation period of the SETTLED picks behind the summary figures
+  // (pending prospective picks must not relabel development-informed results).
   const periods = { prospective: 0, development: 0 }
-  for (const p of rows) periods[evalPeriod(p)]++
+  for (const p of rows) if (p.status === 'won' || p.status === 'lost' || p.status === 'push') periods[evalPeriod(p)]++
   let diagnostics: TrackerDiagnostics | undefined
   if (sp.get('diagnostics') === '1') {
     const key = `${sport}|${memo[sport]?.mtimeMs ?? 0}|${version}|${scope}|${scope === 'week' ? weekStart : ''}|${scope === 'season' ? season : ''}`
