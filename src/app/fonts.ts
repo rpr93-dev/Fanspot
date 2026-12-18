@@ -1,21 +1,12 @@
-import { Barlow_Condensed, IBM_Plex_Mono, Inter } from 'next/font/google'
+import { Figtree } from 'next/font/google'
 
-export const display = Barlow_Condensed({
+// One family for the whole site. Data cells use tabular figures (globals.css),
+// so the old condensed display face and the monospace data face are retired;
+// the CSS variables keep their names so every existing class still resolves.
+const figtree = Figtree({
   subsets: ['latin'],
-  weight: ['600', '700', '800'],
-  variable: '--font-display',
-})
-
-export const body = Inter({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
+  weight: ['400', '500', '600', '700', '800'],
   variable: '--font-body',
 })
 
-export const mono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['500', '600'],
-  variable: '--font-mono-data',
-})
-
-export const fontVariables = `${display.variable} ${body.variable} ${mono.variable}`
+export const fontVariables = figtree.variable

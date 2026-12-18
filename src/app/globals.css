@@ -5,21 +5,46 @@
   --animate-fade-in: fade-in 0.45s ease-out both;
   --animate-fade-in-up: fade-in-up 0.5s ease-out both;
 
-  --color-fs-bg: #0b0f0d;
-  --color-fs-panel: #111712;
-  --color-fs-panel-2: #151c16;
-  --color-fs-line: rgba(242, 245, 241, 0.08);
-  --color-fs-line-strong: rgba(242, 245, 241, 0.16);
-  --color-fs-text: #f2f5f1;
-  --color-fs-muted: #8a9990;
-  --color-fs-muted-2: #9aa8a0;
-  --color-fs-turf: #8bc53f;
-  --color-fs-red: #e85d4c;
-  --color-fs-gold: #e8b94c;
+  /* Night-game navy; colour comes from the league and team in view
+     (--amb1/--amb2, set per route by AmbientTheme). */
+  --color-fs-bg: #0c1320;
+  --color-fs-panel: #131c2b;
+  --color-fs-panel-2: #1a2537;
+  --color-fs-line: rgba(160, 182, 220, 0.13);
+  --color-fs-line-strong: rgba(160, 182, 220, 0.24);
+  --color-fs-text: #e8edf5;
+  --color-fs-muted: #8e9cb2;
+  --color-fs-muted-2: #a3b0c4;
+  --color-fs-turf: #3fcbaf;
+  --color-fs-red: #ff6b57;
+  --color-fs-gold: #f5c451;
+  --color-fs-green: #3fcbaf;
+}
+
+@property --amb1 { syntax: '<color>'; inherits: true; initial-value: #ff7a45; }
+@property --amb2 { syntax: '<color>'; inherits: true; initial-value: #6c9bff; }
+
+:root {
+  --font-display: var(--font-body);
+  --font-mono-data: var(--font-body);
+  --accent: var(--amb1);
+  transition: --amb1 0.6s ease, --amb2 0.6s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { transition: none; }
 }
 
 body {
   font-family: var(--font-body), system-ui, -apple-system, sans-serif;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  /* Arena light: the page is lit in the colours of what you're looking at. */
+  background:
+    radial-gradient(70rem 40rem at -8% -12%, color-mix(in srgb, var(--amb1) 34%, transparent), transparent 70%),
+    radial-gradient(70rem 40rem at 108% -12%, color-mix(in srgb, var(--amb2) 30%, transparent), transparent 70%),
+    radial-gradient(90rem 45rem at 50% 125%, color-mix(in srgb, var(--amb2) 12%, transparent), transparent 70%),
+    var(--color-fs-bg);
+  background-attachment: fixed;
 }
 
 /* Visible keyboard focus for links, buttons, tabs, and cards. */
@@ -27,7 +52,7 @@ a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 [role='tab']:focus-visible {
-  outline: 2px solid var(--color-fs-turf);
+  outline: 2px solid #7db4ff;
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -137,8 +162,9 @@ input:focus-visible,
 
   .fs-page {
     min-height: 100vh;
-    background-color: var(--color-fs-bg);
-    background-image: radial-gradient(1200px 600px at 15% -10%, var(--glow, rgba(139, 197, 63, 0.07)), transparent 60%);
+    /* Transparent: the body's arena light shows through. --glow is kept for
+       pages that still set it, as an extra soft wash. */
+    background-image: radial-gradient(1200px 600px at 15% -10%, color-mix(in srgb, var(--glow, transparent) 10%, transparent), transparent 60%);
   }
 
   /* Wide dashboard shell: use the available screen width on desktop
@@ -149,9 +175,9 @@ input:focus-visible,
   }
 
   .fs-panel {
-    background: linear-gradient(180deg, color-mix(in srgb, var(--tint, transparent) 12%, var(--color-fs-panel)), var(--color-fs-panel));
+    background: linear-gradient(180deg, color-mix(in srgb, var(--tint, transparent) 14%, color-mix(in srgb, var(--color-fs-panel) 88%, transparent)), color-mix(in srgb, var(--color-fs-panel) 88%, transparent));
     border: 1px solid var(--tint-border, var(--color-fs-line));
-    border-radius: 12px;
+    border-radius: 14px;
   }
 
   .fs-panel-2 {
@@ -164,69 +190,59 @@ input:focus-visible,
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    font-family: var(--font-mono-data), monospace;
-    font-size: 12px;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
+    font-size: 13px;
+    font-weight: 600;
     color: var(--color-fs-muted);
   }
 
   .fs-eyebrow::before {
     content: '';
-    width: 6px;
-    height: 6px;
-    border-radius: 1px;
-    background: var(--tint, var(--color-fs-turf));
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tint, var(--accent));
     flex-shrink: 0;
   }
 
   .fs-title {
-    font-family: var(--font-display), sans-serif;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
+    font-family: var(--font-body), sans-serif;
+    font-weight: 750;
+    letter-spacing: -0.025em;
+    line-height: 1.08;
     color: var(--color-fs-text);
   }
 
   .fs-meta {
-    font-family: var(--font-mono-data), monospace;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
+    font-size: 13px;
     color: var(--color-fs-muted-2);
   }
 
   .fs-mono {
-    font-family: var(--font-mono-data), monospace;
+    font-variant-numeric: tabular-nums;
   }
 
   .fs-btn {
-    font-family: var(--font-mono-data), monospace;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.12em;
-    padding: 6px 14px;
-    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 7px 15px;
+    border-radius: 10px;
     border: 1px solid var(--color-fs-line-strong);
-    background: var(--color-fs-panel-2);
-    color: var(--color-fs-muted);
-    transition: all 0.2s ease;
+    background: color-mix(in srgb, var(--tint, var(--accent)) 12%, var(--color-fs-panel-2));
+    color: var(--color-fs-text);
+    transition: background 0.2s ease, border-color 0.2s ease;
   }
 
   .fs-btn:hover {
-    color: var(--color-fs-text);
-    border-color: color-mix(in srgb, var(--tint, var(--color-fs-turf)) 45%, var(--color-fs-line-strong));
+    background: color-mix(in srgb, var(--tint, var(--accent)) 26%, var(--color-fs-panel-2));
+    border-color: color-mix(in srgb, var(--tint, var(--accent)) 55%, var(--color-fs-line-strong));
   }
 
   .fs-chip {
-    font-family: var(--font-mono-data), monospace;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    padding: 4px 11px;
+    font-size: 13px;
+    font-weight: 550;
+    padding: 5px 12px;
     border-radius: 999px;
-    border: 1px solid transparent;
+    border: 1px solid var(--color-fs-line);
     background: transparent;
     color: var(--color-fs-muted-2);
     transition: all 0.15s ease;
@@ -238,18 +254,16 @@ input:focus-visible,
   }
 
   .fs-chip-active {
-    background: var(--color-fs-panel-2);
-    border-color: var(--color-fs-line-strong);
+    background: color-mix(in srgb, var(--tint, var(--accent)) 30%, var(--color-fs-panel-2));
+    border-color: color-mix(in srgb, var(--tint, var(--accent)) 60%, transparent);
     color: var(--color-fs-text);
   }
 
   .fs-tab {
-    font-family: var(--font-mono-data), monospace;
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
-    padding: 8px 18px;
-    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 550;
+    padding: 8px 16px;
+    border-radius: 10px;
     border: 1px solid transparent;
     color: var(--color-fs-muted);
     transition: all 0.2s ease;
@@ -261,8 +275,9 @@ input:focus-visible,
   }
 
   .fs-tab-active {
-    background: var(--color-fs-text);
-    color: var(--color-fs-bg);
+    background: color-mix(in srgb, var(--tint, var(--accent)) 28%, var(--color-fs-panel-2));
+    border-color: color-mix(in srgb, var(--tint, var(--accent)) 50%, transparent);
+    color: var(--color-fs-text);
   }
 
   .fs-skeleton {
@@ -447,4 +462,27 @@ input:focus-visible,
       max-height: min(38vh, 26rem);
     }
   }
+}
+
+/* ===== 2026-12 overhaul: league-lit chrome ===== */
+.fs-nav-link-active {
+  color: var(--color-fs-text);
+  background: color-mix(in srgb, var(--amb1) 24%, rgba(255, 255, 255, 0.04));
+  box-shadow: inset 0 -2px 0 var(--amb1);
+}
+.fs-brand-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: conic-gradient(from 200deg, var(--amb1), var(--amb2), var(--amb1));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--amb1) 22%, transparent);
+}
+::selection { background: color-mix(in srgb, var(--amb1) 45%, transparent); }
+.fs-game-card { position: relative; overflow: hidden; }
+.fs-game-card::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 4px;
+  background: linear-gradient(var(--away) 0 50%, var(--home) 50% 100%);
 }

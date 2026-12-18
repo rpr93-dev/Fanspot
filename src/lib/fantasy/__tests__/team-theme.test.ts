@@ -50,7 +50,7 @@ describe('adjustForDarkTheme', () => {
   })
 
   it('leaves an already-legible color close to where it started', () => {
-    const start = '#8BC53F'
+    const start = '#3fcbaf'
     expect(Math.abs(luminance(adjustForDarkTheme(start)) - luminance(start))).toBeLessThan(0.05)
   })
 

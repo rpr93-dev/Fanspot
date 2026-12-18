@@ -1,6 +1,7 @@
 import { SPORT_SLUGS, formatTipoff, type NormalizedGame } from '@/lib/models'
 import { sportTheme } from '@/lib/sportTheme'
 import { GameCard, type GameCardPhase } from './GameCard'
+import { teamAccent } from '@/lib/teamColor'
 
 /**
  * One game in a scoreboard rail or grid. Adapter over the shared GameCard so
@@ -38,6 +39,7 @@ export function ScoreCard({ game, className = 'w-52 sm:w-56 shrink-0' }: { game:
         score: game.away.scoreDisplay,
         winner: game.away.winner,
         record: game.away.recordSummary,
+        color: teamAccent(game.sport, game.away.abbr),
       }}
       home={{
         abbr: game.home.abbr,
@@ -46,6 +48,7 @@ export function ScoreCard({ game, className = 'w-52 sm:w-56 shrink-0' }: { game:
         score: game.home.scoreDisplay,
         winner: game.home.winner,
         record: game.home.recordSummary,
+        color: teamAccent(game.sport, game.home.abbr),
       }}
       footer={footer}
       accent={sportTheme(game.sport).accent}

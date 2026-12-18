@@ -5,13 +5,14 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSearch } from '@/hooks/useSearch'
 import { SearchResults } from './SearchResults'
+import { SPORT_THEME } from '@/lib/sportTheme'
 
 const LEAGUE_LINKS = [
-  { href: '/nfl', label: 'NFL' },
-  { href: '/nba', label: 'NBA' },
-  { href: '/nhl', label: 'NHL' },
-  { href: '/mlb', label: 'MLB' },
-  { href: '/f1', label: 'F1' },
+  { href: '/nfl', label: 'NFL', color: SPORT_THEME.NFL.accent },
+  { href: '/nba', label: 'NBA', color: SPORT_THEME.NBA.accent },
+  { href: '/nhl', label: 'NHL', color: SPORT_THEME.NHL.accent },
+  { href: '/mlb', label: 'MLB', color: SPORT_THEME.MLB.accent },
+  { href: '/f1', label: 'F1', color: SPORT_THEME.F1.accent },
 ]
 
 const SEARCH_OPT_PREFIX = 'fanspot-header-search-opt'
@@ -81,17 +82,17 @@ function DesktopSearch() {
             document.getElementById(`${SEARCH_OPT_PREFIX}-${activeIndex}`)?.click()
           }
         }}
-        placeholder="Search teams, players…  ( / )"
+        placeholder="Search teams and players   /"
         aria-label="Search teams and players"
         aria-expanded={showResults}
         aria-controls="fanspot-header-search-results"
         aria-activedescendant={showResults && activeIndex >= 0 ? `${SEARCH_OPT_PREFIX}-${activeIndex}` : undefined}
         role="combobox"
         aria-autocomplete="list"
-        className="fs-input !py-1.5 text-xs"
+        className="fs-input !py-1.5 !text-[13px]"
       />
       {showResults && (
-        <div id="fanspot-header-search-results" role="listbox" aria-label="Search results" className="absolute right-0 top-full mt-2 w-80 fs-panel-2 !bg-[#10160f] shadow-2xl z-50 overflow-hidden">
+        <div id="fanspot-header-search-results" role="listbox" aria-label="Search results" className="absolute right-0 top-full mt-2 w-80 fs-panel-2 !bg-[#131c2b] shadow-2xl z-50 overflow-hidden">
           <p className="sr-only" aria-live="polite" role="status">
             {loading ? 'Searching…' : count > 0 ? `${count} result${count === 1 ? '' : 's'} available` : ''}
           </p>
@@ -123,18 +124,22 @@ export function GlobalNav() {
   const pathname = usePathname()
   const [moreOpen, setMoreOpen] = useState(false)
 
-  const desktopLink = (href: string, label: string, hideBelowLg = false) => (
-    <Link
-      key={href}
-      href={href}
-      aria-current={isActive(pathname, href) ? 'page' : undefined}
-      className={`fs-meta !text-[13px] px-2 lg:px-3 py-2 rounded-lg transition-colors hover:text-fs-text hover:bg-white/5 ${
-        isActive(pathname, href) ? '!text-fs-text bg-white/5' : ''
-      } ${hideBelowLg ? 'hidden lg:inline-block' : ''}`}
-    >
-      {label}
-    </Link>
-  )
+  const desktopLink = (href: string, label: string, hideBelowLg = false, color?: string) => {
+    const active = isActive(pathname, href)
+    return (
+      <Link
+        key={href}
+        href={href}
+        aria-current={active ? 'page' : undefined}
+        className={`fs-nav-link inline-flex items-center gap-1.5 text-[14px] font-medium px-2 lg:px-3 py-1.5 rounded-lg transition-colors ${
+          active ? 'fs-nav-link-active' : 'text-fs-muted-2 hover:text-fs-text hover:bg-white/5'
+        } ${hideBelowLg ? 'hidden lg:inline-flex' : ''}`}
+      >
+        {color ? <span aria-hidden="true" className="w-[7px] h-[7px] rounded-full" style={{ background: color }} /> : null}
+        {label}
+      </Link>
+    )
+  }
 
   const tab = (href: string, label: string, icon: string) => {
     const active = isActive(pathname, href)
@@ -150,7 +155,7 @@ export function GlobalNav() {
         <span className="text-lg leading-none" aria-hidden="true">
           {icon}
         </span>
-        <span className="fs-meta !text-[10px] !tracking-[0.08em]">{label}</span>
+        <span className="text-[11px] font-medium">{label}</span>
       </Link>
     )
   }
@@ -158,16 +163,17 @@ export function GlobalNav() {
   return (
     <>
       {/* Desktop / mobile top bar */}
-      <header className="sticky top-0 z-40 border-b border-fs-line bg-[#0b0f0d]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-fs-line bg-[#0c1320]/75 backdrop-blur-xl backdrop-saturate-150">
         <div className="fs-shell px-4 sm:px-6">
           <div className="flex items-center gap-2 sm:gap-3 h-14">
-            <Link href="/" className="fs-title text-xl tracking-wide shrink-0 mr-1" aria-label="Fanspot home">
-              FANSPOT
+            <Link href="/" className="fs-brand shrink-0 mr-2 inline-flex items-center gap-2" aria-label="Fanspot home">
+              <span aria-hidden="true" className="fs-brand-mark" />
+              <span className="text-[19px] font-extrabold tracking-[-0.03em]">Fanspot</span>
             </Link>
             <nav className="hidden md:flex items-center gap-0.5" aria-label="Primary">
               {desktopLink('/scores', 'Scores')}
               {desktopLink('/multiview', 'Split')}
-              {LEAGUE_LINKS.map((l) => desktopLink(l.href, l.label))}
+              {LEAGUE_LINKS.map((l) => desktopLink(l.href, l.label, false, l.color))}
               {desktopLink('/fantasy', 'Fantasy', true)}
               {desktopLink('/news', 'News', true)}
               {desktopLink('/favorites', 'Saved')}
@@ -196,7 +202,7 @@ export function GlobalNav() {
 
       {/* Mobile bottom tab bar */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-fs-line bg-[#0b0f0d]/95 backdrop-blur-md"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-fs-line bg-[#0c1320]/90 backdrop-blur-xl"
         aria-label="Mobile"
       >
         <div className="flex items-stretch px-1 pb-[env(safe-area-inset-bottom)]">
@@ -215,7 +221,7 @@ export function GlobalNav() {
             <span className="text-lg leading-none" aria-hidden="true">
               ⋯
             </span>
-            <span className="fs-meta !text-[10px] !tracking-[0.08em]">More</span>
+            <span className="text-[11px] font-medium">More</span>
           </button>
         </div>
         {moreOpen && (
@@ -226,7 +232,7 @@ export function GlobalNav() {
                   key={l.href}
                   href={l.href}
                   onClick={() => setMoreOpen(false)}
-                  className="fs-meta !text-[13px] px-3 py-2.5 rounded-lg hover:bg-white/5 hover:text-fs-text"
+                  className="text-[14px] text-fs-muted-2 px-3 py-2.5 rounded-lg hover:bg-white/5 hover:text-fs-text"
                 >
                   {l.label}
                 </Link>

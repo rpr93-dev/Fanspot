@@ -74,7 +74,7 @@ export function F1Hub({ teamColor = '#E10600' }: { teamColor?: string }) {
           <Link
             href={`/f1/race/${liveKey}`}
             className="block p-5 sm:p-7 rounded-2xl border relative overflow-hidden transition hover:brightness-125"
-            style={{ borderColor: '#E1060066', background: 'linear-gradient(120deg, #E1060033 0%, #111712 45%, #111712 100%)' }}
+            style={{ borderColor: '#E1060066', background: 'linear-gradient(120deg, #E1060033 0%, #131c2b 45%, #131c2b 100%)' }}
           >
             <div
               aria-hidden="true"
@@ -88,7 +88,7 @@ export function F1Hub({ teamColor = '#E10600' }: { teamColor?: string }) {
           <Link
             href={`/f1/round/${next.round}`}
             className="block p-5 sm:p-7 rounded-2xl border relative overflow-hidden transition hover:brightness-125"
-            style={{ borderColor: '#E1060044', background: 'linear-gradient(120deg, #E1060022 0%, #111712 45%, #111712 100%)' }}
+            style={{ borderColor: '#E1060044', background: 'linear-gradient(120deg, #E1060022 0%, #131c2b 45%, #131c2b 100%)' }}
           >
             <p className="fs-eyebrow mb-1" style={{ '--tint': teamColor } as React.CSSProperties}>
               Round {next.round} · Next race · tap for weekend hub
@@ -142,8 +142,8 @@ export function F1Hub({ teamColor = '#E10600' }: { teamColor?: string }) {
                   className={`group relative overflow-hidden rounded-xl border p-4 transition-all duration-200 hover:-translate-y-1 ${past ? 'opacity-75 hover:opacity-100' : ''}`}
                   style={
                     isNext
-                      ? { borderColor: '#E1060066', background: 'linear-gradient(135deg, #E1060028 0%, #111712 55%)', boxShadow: '0 0 24px #E1060022' }
-                      : { borderColor: 'rgba(242,245,241,0.08)', background: 'linear-gradient(180deg, #151c16, #111712)' }
+                      ? { borderColor: '#E1060066', background: 'linear-gradient(135deg, #E1060028 0%, #131c2b 55%)', boxShadow: '0 0 24px #E1060022' }
+                      : { borderColor: 'rgba(160,182,220,0.13)', background: 'linear-gradient(180deg, #1a2537, #131c2b)' }
                   }
                 >
                   {/* top accent */}
@@ -279,7 +279,7 @@ export function F1Hub({ teamColor = '#E10600' }: { teamColor?: string }) {
                 key={t.id}
                 href={`/f1/${t.id}`}
                 className="block p-4 rounded-xl border transition hover:-translate-y-0.5 hover:brightness-125 relative overflow-hidden"
-                style={{ borderColor: `${t.colors.primary}44`, background: `linear-gradient(135deg, ${t.colors.primary}1f 0%, #111712 55%)` }}
+                style={{ borderColor: `${t.colors.primary}44`, background: `linear-gradient(135deg, ${t.colors.primary}1f 0%, #131c2b 55%)` }}
                 prefetch={false}
               >
                 <div className="flex items-center gap-3">

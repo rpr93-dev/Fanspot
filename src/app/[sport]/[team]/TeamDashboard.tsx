@@ -227,7 +227,7 @@ function getResult(event: EspnEvent, teamAbbr: string): GameResult {
 }
 
 const RESULT_STYLE: Record<GameResult, { text: string; bg: string }> = {
-  W: { text: 'text-fs-turf', bg: 'rgba(139,197,63,0.15)' },
+  W: { text: 'text-fs-turf', bg: 'rgba(63, 203, 175,0.15)' },
   L: { text: 'text-fs-red', bg: 'rgba(232,93,76,0.15)' },
   T: { text: 'text-fs-muted', bg: 'rgba(255,255,255,0.08)' },
 }

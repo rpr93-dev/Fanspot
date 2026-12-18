@@ -1,22 +1,22 @@
 /* Ported from the Steals Board mockup. Token names and values are intentionally 1:1. */
 .board {
-  --bg: #0B0F0D;
-  --panel: #111712;
-  --panel-2: #151C16;
-  --line: rgba(242, 245, 241, 0.08);
-  --line-strong: rgba(242, 245, 241, 0.16);
-  --text: #F2F5F1;
-  --muted: #8A9990;
-  --muted-2: #5E6C63;
-  --turf: #8BC53F;
-  --red: #E85D4C;
-  --gold: #E8B94C;
+  --bg: #0c1320;
+  --panel: #131c2b;
+  --panel-2: #1a2537;
+  --line: rgba(160, 182, 220, 0.13);
+  --line-strong: rgba(160, 182, 220, 0.24);
+  --text: #e8edf5;
+  --muted: #8e9cb2;
+  --muted-2: #7d8ba1;
+  --turf: #3fcbaf;
+  --red: #ff6b57;
+  --gold: #f5c451;
 
   /* Chrome accent. Overridden per team when the board is entered from a team page.
      --turf and --red are NOT themeable: they encode value vs. reach on the field bar. */
   --accent: var(--turf);
   --accent-soft: var(--turf);
-  --accent-glow: rgba(139, 197, 63, 0.06);
+  --accent-glow: rgba(63, 203, 175, 0.06);
 
   background:
     radial-gradient(1200px 600px at 15% -10%, var(--accent-glow), transparent 60%),
@@ -77,8 +77,8 @@
   .asideCard h2 {
     font-family: var(--font-mono-data), monospace;
     font-size: 12px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--muted-2);
     margin: 0 0 10px;
     font-weight: 600;
@@ -178,8 +178,8 @@
 .eyebrow {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--accent);
   margin: 0 0 6px;
   display: flex;
@@ -358,8 +358,8 @@
 .detailStat .lab {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted-2);
 }
 .detailStat .val {
@@ -387,7 +387,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--accent);
   margin: 0 0 8px;
 }
@@ -532,7 +532,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0;
   padding: 2px 6px;
   border-radius: 3px;
   color: var(--bg);
@@ -544,8 +544,8 @@
   gap: 8px;
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--accent);
   border: 1px solid var(--accent);
   border-radius: 8px;
@@ -670,7 +670,7 @@
   font-size: 12px;
   color: var(--muted-2);
   letter-spacing: 0.05em;
-  text-transform: uppercase;
+  text-transform: none;
   margin-top: 3px;
 }
 
@@ -702,8 +702,8 @@
   color: var(--accent);
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .footer {
@@ -768,8 +768,8 @@
 .soonTag {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted-2);
   margin-bottom: 8px;
 }
@@ -789,7 +789,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--muted);
   background: none;
   border: 0;
@@ -812,7 +812,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--muted-2);
 }
 .numField input {
@@ -854,8 +854,8 @@
 .auctionHead {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted-2);
   background: var(--panel);
   border-bottom: 1px solid var(--line);
@@ -905,8 +905,8 @@
   font-style: normal;
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted-2);
 }
 .auctionValue {
@@ -975,8 +975,8 @@
 .draftSettings legend {
   font-family: var(--font-mono-data), monospace;
   font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--muted-2);
 }
 .draftSettings label {
@@ -986,7 +986,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 11px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--muted);
 }
 .draftSettings input,
@@ -1006,7 +1006,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--muted);
   background: none;
   border: 1px solid var(--line);
@@ -1050,8 +1050,8 @@
 .draftActions button {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1128,7 +1128,7 @@
   border-radius: 6px;
 }
 .coachList li:nth-child(1) {
-  background: rgba(139, 197, 63, 0.1);
+  background: rgba(63, 203, 175, 0.1);
 }
 .coachRank {
   font-family: var(--font-mono-data), monospace;
@@ -1171,8 +1171,8 @@
 .coachPick {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--bg);
   background: var(--turf);
   border: 0;
@@ -1358,8 +1358,8 @@
   font-size: 11px;
   color: var(--turf);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  text-transform: none;
+  letter-spacing: 0;
 }
 .starterInputs {
   display: flex;
@@ -1427,8 +1427,8 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--muted-2);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  text-transform: none;
+  letter-spacing: 0;
 }
 .boardRows {
   list-style: none;
@@ -1461,7 +1461,7 @@
   font-weight: 700;
 }
 .boardRow.currentSlot {
-  background: rgba(139, 197, 63, 0.12);
+  background: rgba(63, 203, 175, 0.12);
   box-shadow: inset 3px 0 0 var(--turf);
 }
 .boardPickno {
@@ -1505,8 +1505,8 @@
   font-size: 10px;
   font-weight: 700;
   color: var(--turf);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 @media (max-width: 640px) {
@@ -1640,7 +1640,7 @@
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
+  text-transform: none;
   color: var(--muted);
   background: none;
   border: 0;
@@ -1756,8 +1756,8 @@
 .pickerPick {
   font-family: var(--font-mono-data), monospace;
   font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--bg);
   background: var(--turf);
   border: 0;
@@ -1823,8 +1823,8 @@
 .bidControls button {
   font-family: var(--font-mono-data), monospace;
   font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--bg);
   background: var(--turf);
   border: 0;

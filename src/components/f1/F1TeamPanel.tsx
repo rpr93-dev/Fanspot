@@ -77,7 +77,7 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
       <Link href="/f1" className="fs-meta hover:text-fs-text inline-block">← All of F1</Link>
 
       {/* Hero in livery colours */}
-      <div className="rounded-2xl border p-5 sm:p-7 relative overflow-hidden" style={{ borderColor: `${primary}55`, background: `linear-gradient(135deg, ${primary}2e 0%, #111712 55%)` }}>
+      <div className="rounded-2xl border p-5 sm:p-7 relative overflow-hidden" style={{ borderColor: `${primary}55`, background: `linear-gradient(135deg, ${primary}2e 0%, #131c2b 55%)` }}>
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
@@ -124,7 +124,7 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
               key={d.code ?? d.name}
               href={d.code ? `/f1/driver/${encodeURIComponent(d.code)}` : '/f1'}
               className="block p-4 rounded-xl border transition hover:-translate-y-0.5 hover:brightness-125"
-              style={{ borderColor: `${primary}44`, background: `linear-gradient(135deg, ${primary}1a 0%, #111712 60%)` }}
+              style={{ borderColor: `${primary}44`, background: `linear-gradient(135deg, ${primary}1a 0%, #131c2b 60%)` }}
               prefetch={false}
             >
               <div className="flex items-center gap-3">

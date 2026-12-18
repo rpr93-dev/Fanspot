@@ -256,7 +256,7 @@ export function WeekendView({
       {/* Weekend hero */}
       <div
         className="rounded-2xl border p-5 sm:p-7 relative overflow-hidden"
-        style={{ borderColor: '#E1060044', background: 'linear-gradient(135deg, #E1060024 0%, #111712 55%)' }}
+        style={{ borderColor: '#E1060044', background: 'linear-gradient(135deg, #E1060024 0%, #131c2b 55%)' }}
       >
         <div
           aria-hidden="true"
@@ -332,7 +332,7 @@ export function WeekendView({
                         aria-hidden="true"
                         className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle"
                         style={{
-                          backgroundColor: s.state === 'live' ? '#E10600' : s.state === 'final' ? '#8bc53f' : 'transparent',
+                          backgroundColor: s.state === 'live' ? '#E10600' : s.state === 'final' ? '#3fcbaf' : 'transparent',
                           border: s.state === 'upcoming' ? '1px solid #5e6c63' : undefined,
                           boxShadow: s.state === 'live' ? '0 0 6px #E10600' : undefined,
                         }}

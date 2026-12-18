@@ -13,6 +13,8 @@ export interface GameCardSide {
   score?: string
   winner?: boolean | null
   record?: string | null
+  /** Readable team colour; paints this side of the card's edge stripe. */
+  color?: string | null
 }
 
 export type GameCardPhase = 'pre' | 'live' | 'final' | 'postponed' | 'delayed'
@@ -53,14 +55,14 @@ export function GameCard({
   const isFinal = phase === 'final'
 
   const pillText = isLive
-    ? `LIVE${statusLabel ? ` · ${statusLabel}` : ''}`
+    ? `Live${statusLabel ? ` · ${statusLabel}` : ''}`
     : isFinal
-      ? 'FINAL'
+      ? 'Final'
       : phase === 'postponed'
-        ? 'PPD'
+        ? 'Postponed'
         : phase === 'delayed'
-          ? 'DELAYED'
-          : statusLabel || 'PRE'
+          ? 'Delayed'
+          : statusLabel || 'Scheduled'
   const pillClass = isFinal
     ? 'bg-white/10 text-fs-muted-2'
     : isLive
@@ -69,8 +71,12 @@ export function GameCard({
 
   const inner = (
     <div
-      className={`fs-panel p-3.5 hover-card cursor-pointer transition-all duration-300 ${isLive ? 'ring-1 ring-fs-red/40' : ''} ${className}`}
-      style={accent ? ({ '--tint': accent, '--tint-border': `${accent}26`, '--card-color': accent } as React.CSSProperties) : undefined}
+      className={`fs-panel fs-game-card p-3.5 pl-4 hover-card cursor-pointer transition-all duration-300 ${isLive ? 'ring-1 ring-fs-red/40' : ''} ${className}`}
+      style={{
+        ...(accent ? { '--tint': accent, '--tint-border': `${accent}26`, '--card-color': accent } : {}),
+        '--away': away.color || accent || 'transparent',
+        '--home': home.color || accent || 'transparent',
+      } as React.CSSProperties}
     >
       <div className="flex items-center justify-between mb-2.5 gap-2">
         <span className="fs-meta truncate !text-[11px] min-w-0 flex-1">{meta}</span>

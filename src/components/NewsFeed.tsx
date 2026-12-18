@@ -109,6 +109,7 @@ export function NewsFeed({
   leagues,
   initialFilter = 'foryou',
   layout = 'list',
+  compact = false,
 }: {
   ranking?: 'significance' | 'balanced'
   limit?: number
@@ -117,6 +118,8 @@ export function NewsFeed({
   initialFilter?: 'foryou' | 'all' | League
   /** 'grid' renders uniform tiles (homepage). 'list' renders a lead story + dense rows. */
   layout?: 'list' | 'grid'
+  /** List layout for a side column: one column of rows, no row snippets. */
+  compact?: boolean
 }) {
   const [stories, setStories] = useState<FeedStory[]>([])
   const [filter, setFilter] = useState<'foryou' | 'all' | League>(initialFilter)
@@ -282,7 +285,7 @@ export function NewsFeed({
                   <p className="text-xs text-fs-muted mt-1 line-clamp-2 min-h-[2rem] leading-relaxed">
                     {s.snippet || ' '}
                   </p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-fs-muted-2 uppercase tracking-wider fs-mono">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2 text-xs text-fs-muted-2">
                     <span>{s.source}</span>
                     {relativeTime(s.publishedAt, now) && <span>{relativeTime(s.publishedAt, now)}</span>}
                     {showScores && s.drivers.length > 0 && (
@@ -363,7 +366,7 @@ export function NewsFeed({
               </div>
             </div>
           )}
-          <div className="grid gap-2.5 md:grid-cols-2">
+          <div className={`grid gap-2.5 ${compact ? '' : 'md:grid-cols-2'}`}>
           {listStories.map((s) => (
             <div
               key={s.url}
@@ -404,7 +407,7 @@ export function NewsFeed({
                   {s.title}
                 </a>
               </h3>
-              {s.snippet && (
+              {s.snippet && !compact && (
                 <p className="text-xs text-fs-muted mt-1 line-clamp-2 leading-relaxed">{s.snippet}</p>
               )}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 mt-1.5 relative z-10">

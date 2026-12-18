@@ -155,7 +155,7 @@ export function SessionLive({
                     ? '#facc15'
                     : /red|sc|safety/i.test(live.trackStatus)
                       ? '#E10600'
-                      : '#8bc53f',
+                      : '#3fcbaf',
                 }}
               />
               {live.trackStatus}

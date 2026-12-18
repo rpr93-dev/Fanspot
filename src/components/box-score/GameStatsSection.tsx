@@ -394,7 +394,7 @@ export function HeadToHeadTable({
         <tbody>
           {visible.map((row) => (
             <Fragment key={row.label}>
-              <tr className="border-t border-[rgba(242,245,241,0.07)]">
+              <tr className="border-t border-[rgba(200, 214, 235,0.07)]">
                 <td className="py-1.5 pl-1 text-right font-mono font-semibold tabular-nums text-fs-text whitespace-nowrap">
                   {row.awayValue ?? '–'}
                 </td>
@@ -443,7 +443,7 @@ export function StatComparisonBar({
   return (
     <div
       className="relative h-1.5 w-full overflow-hidden rounded-full"
-      style={{ backgroundColor: 'rgba(242,245,241,0.08)' }}
+      style={{ backgroundColor: 'rgba(160,182,220,0.13)' }}
       role="presentation"
     >
       <div
@@ -487,7 +487,7 @@ export function StatComparisonRow({
 }) {
   if (isMissingRow(row.awayValue, row.homeValue)) return null
   return (
-    <div className="group border-t border-[rgba(242,245,241,0.06)] px-1 py-2.5 first:border-t-0 hover:bg-[rgba(242,245,241,0.03)]">
+    <div className="group border-t border-[rgba(200, 214, 235,0.06)] px-1 py-2.5 first:border-t-0 hover:bg-[rgba(200, 214, 235,0.03)]">
       <div className="grid grid-cols-2 items-center gap-x-3 gap-y-0.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_minmax(0,1fr)] sm:gap-x-4">
         <span className="order-2 whitespace-nowrap text-left text-lg font-bold leading-tight tabular-nums text-fs-text sm:order-1 sm:text-xl">
           {row.awayValue ?? '–'}
@@ -560,7 +560,7 @@ const PERIOD_PREFIX: Record<string, string> = { NFL: 'Q', NBA: 'Q', NHL: 'P', ML
 export function LastPlayBlock({ play, sport, defenseAbbr, ballColor, final }: { play: LastPlay; sport: string; defenseAbbr?: string | null; ballColor?: string | null; final?: boolean }) {
   const meta = formatLastPlayMeta(play, PERIOD_PREFIX[sport.toUpperCase()] ?? 'Q', !final)
   return (
-    <div className="mt-3 border-t border-[rgba(242,245,241,0.08)] pt-3">
+    <div className="mt-3 border-t border-[rgba(160,182,220,0.13)] pt-3">
       <p className="fs-meta mb-1 flex items-center justify-center gap-1.5">
         {play.scoringPlay ? (
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-fs-turf" />
@@ -636,7 +636,7 @@ export function FieldPosition({
       </div>
       <div
         className="relative h-9 overflow-hidden rounded-md"
-        style={{ backgroundColor: 'rgba(139,197,63,0.07)', border: '1px solid rgba(242,245,241,0.10)' }}
+        style={{ backgroundColor: 'rgba(63, 203, 175,0.07)', border: '1px solid rgba(200, 214, 235,0.10)' }}
         role="img"
         aria-label={spot ? `Ball at ${spot}` : 'Ball position'}
       >
@@ -645,7 +645,7 @@ export function FieldPosition({
           <span
             key={x}
             className="absolute inset-y-1 w-px"
-            style={{ left: `${x}%`, backgroundColor: x === 50 ? 'rgba(242,245,241,0.35)' : 'rgba(242,245,241,0.14)' }}
+            style={{ left: `${x}%`, backgroundColor: x === 50 ? 'rgba(200, 214, 235,0.35)' : 'rgba(200, 214, 235,0.14)' }}
           />
         ))}
         {/* red-zone tint over the final 20 yards */}
@@ -656,7 +656,7 @@ export function FieldPosition({
           style={{
             left: `${ballPct}%`,
             backgroundColor: ballColor ?? '#F2F5F1',
-            boxShadow: '0 0 0 3px rgba(11,15,13,0.85), 0 0 12px 2px rgba(242,245,241,0.35)',
+            boxShadow: '0 0 0 3px rgba(11,15,13,0.85), 0 0 12px 2px rgba(200, 214, 235,0.35)',
           }}
           title={spot ? `Ball at ${spot}` : 'Ball'}
         />
@@ -791,7 +791,7 @@ export function TeamComparisonHeader({
         />
       ) : null}
       {final && awayScore != null && homeScore != null ? (
-        <div className="mt-3 border-t border-[rgba(242,245,241,0.08)] pt-3 text-center">
+        <div className="mt-3 border-t border-[rgba(160,182,220,0.13)] pt-3 text-center">
           <p className="fs-meta">Final</p>
           <p className="fs-mono mt-0.5 text-sm tabular-nums">
             {away.abbreviation} {awayScore} – {homeScore} {home.abbreviation}

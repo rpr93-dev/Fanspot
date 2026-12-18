@@ -3,6 +3,7 @@ import Link from 'next/link'
 import './globals.css'
 import { fontVariables } from './fonts'
 import { GlobalNav } from '@/components/GlobalNav'
+import { AmbientTheme } from '@/components/AmbientTheme'
 import { SportScopedScoreboard } from '@/components/SportScopedScoreboard'
 import { withBasePath } from '@/lib/api-base'
 
@@ -32,13 +33,14 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`bg-fs-bg text-fs-text min-h-screen antialiased ${fontVariables}`}>
+      <body className={`text-fs-text min-h-screen antialiased ${fontVariables}`}>
+        <AmbientTheme />
         <GlobalNav />
         <SportScopedScoreboard />
         <main className="pb-24 md:pb-10">{children}</main>
         <footer className="border-t border-fs-line mt-8">
           <div className="fs-shell px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <p className="fs-meta">FANSPOT · scores, news, and fantasy edges</p>
+            <p className="fs-meta">Fanspot: scores, news and fantasy edges</p>
             <nav className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 fs-meta" aria-label="Footer">
               <Link href="/scores" className="hover:text-fs-text" prefetch={false}>Scores</Link>
               <Link href="/multiview" className="hover:text-fs-text" prefetch={false}>Split screen</Link>
@@ -51,7 +53,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/news" className="hover:text-fs-text" prefetch={false}>News</Link>
               <Link href="/favorites" className="hover:text-fs-text" prefetch={false}>Saved</Link>
             </nav>
-            <p className="fs-meta">Data via ESPN · Unofficial fan project</p>
+            <p className="fs-meta">Data from ESPN, OpenF1 and DraftKings. Unofficial fan project.</p>
           </div>
         </footer>
       </body>

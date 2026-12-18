@@ -47,7 +47,7 @@ export function GameLeaders({
       <div className="mt-3 grid gap-x-8 gap-y-4 sm:grid-cols-2">
         {columns.map((col) => (
           <div key={col.abbr} className="min-w-0">
-            <p className="fs-meta mb-2 pb-1 border-b border-[rgba(242,245,241,0.08)]">{col.abbr}</p>
+            <p className="fs-meta mb-2 pb-1 border-b border-[rgba(160,182,220,0.13)]">{col.abbr}</p>
             {col.rows.length === 0 ? (
               <p className="text-sm text-fs-muted">No player stats yet.</p>
             ) : (
