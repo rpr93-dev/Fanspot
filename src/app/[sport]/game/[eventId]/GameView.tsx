@@ -1,4 +1,5 @@
 'use client'
+import { GamePreviewSections, PreviewHeader, useGamePreview } from '@/components/game/GamePreviewSections'
 import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -117,6 +118,8 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   }, [])
 
   const isLive = game?.status.phase === 'live'
+  // Pregame, the hub opens on the same preview as the Tonight desk.
+  const pregame = useGamePreview(game && game.status.phase === 'pre' ? game : null)
   const isFinal = game?.status.phase === 'final'
 
   // Finals open on the box score — the result, never the live player. Only
@@ -432,7 +435,11 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
           </div>
         ) : (
           <div className="space-y-5">
-            <GameHeader game={game} />
+            {game.status.phase === 'pre' ? (
+              <PreviewHeader game={game} preview={pregame.preview} as="h1" />
+            ) : (
+              <GameHeader game={game} />
+            )}
 
             {boxScoreGaveUp && !boxScore && (
               <ErrorState
@@ -542,29 +549,14 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
             {activeTab === 'summary' && (
               <div className="space-y-4" role="tabpanel" id="game-panel-summary" aria-labelledby="game-tab-summary">
                 {game.status.phase === 'pre' ? (
-                  <div className="fs-panel p-5">
-                    <h2 className="fs-title text-lg mb-2">Pregame</h2>
-                    <p className="text-sm text-fs-muted">
-                      {new Date(game.date).toLocaleString('en-US', {
-                        weekday: 'long', month: 'long', day: 'numeric',
-                        hour: 'numeric', minute: '2-digit',
-                      })}
-                      {game.broadcast ? ` · ${game.broadcast}` : ''}
-                    </p>
-                    {game.odds && (game.odds.spread != null || game.odds.total != null || game.odds.homeMoneyline != null) && (
-                      <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 fs-mono text-sm tabular-nums">
-                        {game.odds.spread != null && <span>Spread {game.odds.spread > 0 ? `+${game.odds.spread}` : game.odds.spread}</span>}
-                        {game.odds.total != null && <span>O/U {game.odds.total}</span>}
-                        {game.odds.homeMoneyline != null && <span>{game.home.abbr} {game.odds.homeMoneyline > 0 ? `+${game.odds.homeMoneyline}` : game.odds.homeMoneyline}</span>}
-                        {game.odds.awayMoneyline != null && <span>{game.away.abbr} {game.odds.awayMoneyline > 0 ? `+${game.odds.awayMoneyline}` : game.odds.awayMoneyline}</span>}
-                      </div>
-                    )}
-                    {game.away.recordSummary && game.home.recordSummary && (
-                      <p className="fs-meta mt-3">
-                        {game.away.abbr} {game.away.recordSummary} · {game.home.abbr} {game.home.recordSummary}
-                      </p>
-                    )}
-                  </div>
+                  <PregamePreview
+                    game={game}
+                    state={pregame}
+                    onOpenProps={() => {
+                      tabPickedRef.current = true
+                      setTab('model')
+                    }}
+                  />
                 ) : (
                   <LiveGameSummary
                     sport={sport}
@@ -672,5 +664,24 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
         )}
       </div>
     </div>
+  )
+}
+
+/** Before the start the Overview is the same preview the Tonight desk shows. */
+function PregamePreview({ game, state, onOpenProps }: { game: NormalizedGame; state: ReturnType<typeof useGamePreview>; onOpenProps: () => void }) {
+  const { preview, failed, load } = state
+  return (
+    <GamePreviewSections
+      game={game}
+      preview={preview}
+      failed={failed}
+      onRetry={() => void load()}
+      footer={
+        <section className="fs-panel p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-fs-muted-2 max-w-[60ch]">Player props and our projections against the DraftKings line are on the Odds tab.</p>
+          <button type="button" className="fs-btn" onClick={onOpenProps}>See the props</button>
+        </section>
+      }
+    />
   )
 }
