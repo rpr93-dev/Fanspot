@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import { playerPageHref, type SportKey } from '@/lib/models'
 import { playerStatLabels } from '@/lib/roster-stats'
 import { EmptyState, SkeletonRows } from '@/components/feedback'
@@ -126,12 +127,12 @@ export function PlayerBoxScore({
         return (
           <div key={team.teamAbbr || ti} className="min-w-0">
             <div className="flex items-baseline justify-between gap-2 mb-2">
-              <p className="text-sm font-semibold tracking-wider uppercase">{team.teamAbbr}</p>
+              <p className="text-sm font-semibold">{team.teamAbbr}</p>
               <span className="fs-meta shrink-0">{athleteCount} players</span>
             </div>
             {team.categories.map((cat, ci) => (
               <div key={ci} className="mb-3 rounded-lg overflow-hidden border border-fs-line">
-                <div className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-fs-muted-2 bg-white/[0.02]">
+                <div className="px-2.5 py-1 text-[13px] font-semibold text-fs-muted-2 bg-white/[0.02]">
                   {cat.label}
                 </div>
                 <div className="fs-scroll-x">
@@ -152,7 +153,9 @@ export function PlayerBoxScore({
                       {cat.athletes.map((a, i) => (
                         <tr key={a.id || `ath-${i}`} className="text-fs-text/75 border-t border-fs-line">
                           <td className="px-2.5 py-1.5 whitespace-nowrap">
-                            <span className="font-mono text-fs-muted-2 mr-1.5">{a.jersey ?? ''}</span>
+                            <span className="inline-flex items-center gap-2 align-middle">
+                            <PlayerHeadshot sport={sport} athleteId={a.id} name={a.displayName} size={24} />
+                            <span className="tabular-nums text-fs-muted-2 w-5 text-right">{a.jersey ?? ''}</span>
                             {a.id ? (
                               <Link
                                 href={playerPageHref(sport, a.id)}
@@ -163,10 +166,11 @@ export function PlayerBoxScore({
                             ) : (
                               <span className="text-sm font-medium text-fs-text/90">{a.displayName}</span>
                             )}
-                            {a.position ? <span className="text-fs-muted-2 ml-1 text-xs">{a.position}</span> : null}
+                            {a.position ? <span className="text-fs-muted-2 text-xs">{a.position}</span> : null}
+                            </span>
                           </td>
                           {cat.statNames.map((n, ni) => (
-                            <td key={ni} className="px-2 py-1.5 text-right font-mono tabular-nums text-[13px]">
+                            <td key={ni} className="px-2 py-1.5 text-right tabular-nums text-[13px] whitespace-nowrap">
                               {a.stats?.[n] ?? <span className="text-fs-muted-2">—</span>}
                             </td>
                           ))}

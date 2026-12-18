@@ -1,4 +1,6 @@
 'use client'
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
+import { useParams } from 'next/navigation'
 import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useState } from 'react'
@@ -63,6 +65,7 @@ function Row({
   onToggle: () => void
   meta?: string
 }) {
+  const boardSport = String(useParams().sport ?? 'nfl')
   const z = row.valueUnit === 'z'
   const proj = `${formatBoardValue(row.projectedPoints, row.valueUnit)} ${z ? 'z value' : 'proj'}`
   // NBA eligibility is a filter on one league-wide pool, so replacement is league-wide too.
@@ -84,7 +87,10 @@ function Row({
         aria-expanded={open}
       >
         <span className={styles.auctionName}>
-          <b>{row.name}</b>
+          <b className="inline-flex items-center gap-2">
+            <PlayerHeadshot sport={boardSport} athleteId={row.playerId > 0 ? row.playerId : null} name={row.name} size={28} />
+            {row.name}
+          </b>
           <em>
             {row.pos} · {row.team} · {meta ?? proj}
           </em>

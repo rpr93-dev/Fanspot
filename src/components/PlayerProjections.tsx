@@ -1,5 +1,7 @@
 'use client'
 
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
+import { useRosterIds } from '@/hooks/useRosterIds'
 import {
   computeOverUnderEdge,
   EDGE_STYLES,
@@ -52,6 +54,7 @@ export function PlayerProjections({
   scorecard,
   closingAt,
   closingFrozen,
+  sport,
 }: {
   projections: ProjectionRow[] | null
   bookPlayers: BookPlayer[] | null
@@ -68,7 +71,10 @@ export function PlayerProjections({
   /** When the closing lines were frozen (display string), if known. */
   closingAt?: string | null
   closingFrozen?: boolean
+  /** League for player headshots (photos resolve from both ESPN rosters). */
+  sport?: string
 }) {
+  const headshotIdFor = useRosterIds(sport ?? '', teams.map((t) => t.abbr))
   const books = new Map<string, BookPlayer>()
   for (const p of bookPlayers ?? []) books.set(normalizePlayerName(p.name), p)
   const bookLineFor = (name: string, stat: string | undefined) => {
@@ -148,10 +154,15 @@ export function PlayerProjections({
                         >
                           {idx === 0 ? (
                             <td rowSpan={p.lines.length} className="px-2.5 py-2 align-top whitespace-nowrap border-r" style={{ borderColor: `${teamColor}10`, backgroundColor: `${teamColor}06` }}>
-                              <span className="font-medium text-fs-text/90">{p.name}</span>
-                              <span className="block text-[10px] text-fs-muted-2">{p.position}</span>
+                              <span className="flex items-center gap-2">
+                                {sport && <PlayerHeadshot sport={sport} athleteId={headshotIdFor(p.name)} name={p.name} size={28} />}
+                                <span>
+                                  <span className="block font-medium text-fs-text/90">{p.name}</span>
+                                  <span className="block text-[11px] text-fs-muted-2">{p.position}</span>
+                                </span>
+                              </span>
                               {p.status ? (
-                                <span className="mt-0.5 inline-block px-1.5 py-px rounded text-[10px] text-fs-gold bg-fs-gold/15">{p.status.toUpperCase()}</span>
+                                <span className="mt-0.5 inline-block px-1.5 py-px rounded text-[11px] text-fs-gold bg-fs-gold/15">{p.status}</span>
                               ) : null}
                               {p.note ? <span className="block text-[10px] text-fs-muted-2 mt-0.5">{p.note}</span> : null}
                             </td>

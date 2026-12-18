@@ -1,4 +1,6 @@
 'use client'
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
+import { useRosterIds } from '@/hooks/useRosterIds'
 import { apiFetch } from '@/lib/api-base'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -588,6 +590,9 @@ export default function NextGamePanel({
     })()
     return () => { cancelled = true }
   }, [sport, eventDate, isLive, teamAbbr, opponentAbbr])
+
+  // ESPN ids for headshots (strict name match against both rosters).
+  const headshotIdFor = useRosterIds(sport, [teamAbbr, opponentAbbr])
 
   // Latest roster injury flag for a player (fuzzy name match).
   const rosterFlagFor = (name: string): { status: string; date: string | null } | null => {
@@ -1624,6 +1629,7 @@ export default function NextGamePanel({
 
       {!isModelSport && (
         <PlayerProjections
+          sport={sport}
           projections={(props?.projections ?? null) as ProjectionRow[] | null}
           bookPlayers={(props?.players ?? null) as BookPlayer[] | null}
           bookmaker={props?.bookmaker}
@@ -1852,7 +1858,10 @@ export default function NextGamePanel({
                               className="px-2.5 py-2 align-top whitespace-nowrap border-r"
                               style={{ borderColor: `${teamColor}10`, backgroundColor: `${teamColor}06` }}
                             >
-                              <span className="font-medium text-fs-text/90">{group.player}</span>
+                              <span className="flex items-center gap-2">
+                                <PlayerHeadshot sport={sport} athleteId={headshotIdFor(group.player)} name={group.player} size={28} />
+                                <span className="font-medium text-fs-text/90">{group.player}</span>
+                              </span>
                               {(() => {
                                 const pos = (props?.projections?.find((x) => x.name === group.player)?.position
                                   ?? effectiveLineup.find((s) => s.effectiveName === group.player)?.slotPos

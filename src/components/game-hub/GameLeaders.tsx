@@ -1,5 +1,6 @@
 'use client'
 
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import Link from 'next/link'
 import { leadersForTeam, type LeaderTeam } from '@/lib/gameLeaders'
 import { normalizeSportKey, playerPageHref } from '@/lib/models'
@@ -40,7 +41,7 @@ export function GameLeaders({
   return (
     <section aria-label="Game leaders" className={`fs-panel p-4 sm:p-5 ${className}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-1">
-        <h2 className="fs-title text-lg">Game Leaders</h2>
+        <h2 className="fs-title text-lg">Game leaders</h2>
         <span className="fs-meta">Top performers</span>
       </div>
 
@@ -55,8 +56,10 @@ export function GameLeaders({
                 {col.rows.map((leader, i) => (
                   <li
                     key={`${leader.statLabel}-${leader.playerId ?? leader.playerName}-${i}`}
-                    className="flex items-start justify-between gap-3"
+                    className="flex items-center justify-between gap-3"
                   >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                    <PlayerHeadshot sport={sportKey ?? ''} athleteId={leader.playerId} name={leader.playerName} size={36} />
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold leading-snug text-fs-text/95">
                         {leader.jersey ? (
@@ -77,6 +80,7 @@ export function GameLeaders({
                         {leader.statLabel}
                         {leader.position ? ` · ${leader.position}` : ''}
                       </span>
+                    </span>
                     </span>
                     <span className="fs-mono shrink-0 text-base font-bold leading-tight tabular-nums text-fs-text">
                       {leader.value}

@@ -1,4 +1,5 @@
 'use client'
+import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import { apiFetch } from '@/lib/api-base'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
@@ -56,11 +57,11 @@ interface StealRow {
 }
 
 const INJURY_BADGES: Partial<Record<InjuryTier, { label: string; warn?: boolean }>> = {
-  probable: { label: 'PROBABLE', warn: true },
-  questionable: { label: 'QUESTIONABLE', warn: true },
-  doubtful: { label: 'DOUBTFUL' },
-  out: { label: 'OUT' },
-  severe: { label: 'INJURY WATCH' },
+  probable: { label: 'Probable', warn: true },
+  questionable: { label: 'Questionable', warn: true },
+  doubtful: { label: 'Doubtful' },
+  out: { label: 'Out' },
+  severe: { label: 'Injury watch' },
 }
 interface BoardResponse {
   rows: StealRow[]
@@ -119,7 +120,8 @@ function Row({
   const z = row.valueUnit === 'z'
   const unit = z ? 'z' : 'pts'
   // A suspension outranks any injury tag: it is why the player is unavailable.
-  const badge = row.suspended ? { label: 'SUSPENDED', warn: false } : INJURY_BADGES[row.injuryTier]
+  const badge = row.suspended ? { label: 'Suspended', warn: false } : INJURY_BADGES[row.injuryTier]
+  const boardSport = String(useParams().sport ?? 'nfl')
   return (
     <>
       <div
@@ -139,11 +141,12 @@ function Row({
         <div className={styles.rank}>{watch ? '—' : index + 1}</div>
         <div className={styles.who}>
           <div className={styles.nameLine}>
+            <PlayerHeadshot sport={boardSport} athleteId={row.playerId > 0 ? row.playerId : null} name={row.name} size={30} />
             <span className={styles.name}>{row.name}</span>
             <span className={styles.tag}>
               <span className={styles.pos}>{row.pos}</span> · {row.team}
             </span>
-            {target && <span className={styles.targetTag}>FROM TEAM PAGE</span>}
+            {target && <span className={styles.targetTag}>From team page</span>}
             {badge && (
               <span
                 className={`${styles.injTag} ${badge.warn ? styles.warn : ''}`}
@@ -154,7 +157,7 @@ function Row({
             )}
             {row.gateReason === 'doubtful-rank-floor' && (
               <span className={styles.injTag} title={`Ranked #${row.rankByGap} by ADP-gap but held out of the top 10 while listed Doubtful.`}>
-                HELD OUT OF TOP 10
+                Held out of top 10
               </span>
             )}
             {row.adpSource === 'popularity_fallback' && (
@@ -162,7 +165,7 @@ function Row({
                 className={styles.popTag}
                 title="No platform draft rank for this player — this is search popularity, not ADP. Treat the gap as unreliable."
               >
-                POPULARITY, NOT ADP
+                Popularity, not ADP
               </span>
             )}
             {row.envSignal === 'top-offense' && (
@@ -170,7 +173,7 @@ function Row({
                 className={styles.envTag}
                 title={`Team ranks #${row.envRank ?? '?'}/${row.envTeamCount ?? '?'} in Vegas implied points per game — a strong environment makes the gap more trustworthy.${row.schemeHeadline ? ` Scheme: ${row.schemeHeadline}` : ''}`}
               >
-                TOP OFFENSE
+                Top offense
               </span>
             )}
             {row.envSignal === 'poor-offense' && (
@@ -178,7 +181,7 @@ function Row({
                 className={`${styles.envTag} ${styles.bad}`}
                 title={`Team ranks #${row.envRank ?? '?'}/${row.envTeamCount ?? '?'} in Vegas implied points per game — a weak environment caps how much the gap can be trusted.${row.schemeHeadline ? ` Scheme: ${row.schemeHeadline}` : ''}`}
               >
-                BOTTOM OFFENSE
+                Bottom offense
               </span>
             )}
           </div>

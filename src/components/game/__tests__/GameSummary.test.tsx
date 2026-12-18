@@ -281,7 +281,8 @@ describe('LiveGameSummary', () => {
         onViewTeamStats={() => {}}
       />,
     )
-    expect(html).toContain('Game Leaders')
+    expect(html).toContain('Game leaders')
+    expect(html).toContain('headshots/nfl/players/full/3139477.png')
     expect(html).toContain('Patrick Mahomes')
     expect(html).toContain('Pass Yds')
     expect(html).toContain('305')
