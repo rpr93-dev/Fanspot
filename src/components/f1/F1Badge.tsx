@@ -24,26 +24,29 @@ export function F1Badge({
   primary,
   secondary,
   size = 'md',
+  box: boxOverride,
 }: {
   abbr?: string | null
   primary?: string
   secondary?: string
   size?: 'sm' | 'md' | 'lg' | 'xl'
+  /** Fixed logo box (e.g. 'h-5 w-16') — overrides the size preset, keeps object-contain. */
+  box?: string
 }) {
   const record = constructorByAbbr(abbr ?? undefined)
-  const p = primary ?? record?.colors.primary ?? '#E10600'
+  const p = primary ?? record?.colors.primary ?? '#ff2d2d'
   const s = secondary ?? record?.colors.secondary ?? '#000000'
   if (record?.logo) {
     // sm/md live in fixed standings/grid slots — definite box, no distortion.
-    const box =
+    const box = boxOverride ?? (
       size === 'sm'
         ? 'h-6 w-24'
         : size === 'md'
           ? 'h-8 w-32'
           : size === 'lg'
             ? 'h-11 max-w-[180px]'
-            : 'h-14 max-w-[236px]'
-    const fixed = size === 'sm' || size === 'md'
+            : 'h-14 max-w-[236px]')
+    const fixed = !!boxOverride || size === 'sm' || size === 'md'
     if (record.logoOnLight) {
       return (
         <span
@@ -86,7 +89,7 @@ export function F1Badge({
     <span
       aria-hidden="true"
       title={record?.name ?? abbr ?? ''}
-      className={`${dims} shrink-0 grid place-items-center font-black tracking-wider text-white relative overflow-hidden border border-white/15`}
+      className={`${dims} shrink-0 grid place-items-center font-black text-white relative overflow-hidden border border-white/15`}
       style={{
         background: `linear-gradient(135deg, ${p} 0%, ${p} 55%, ${s} 55%, ${s} 100%)`,
         boxShadow: `0 0 12px ${p}55, inset 0 1px 0 rgba(255,255,255,0.25)`,

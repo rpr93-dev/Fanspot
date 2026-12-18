@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import type { F1CarState, F1Driver } from '@/lib/f1'
 import { formatGap, formatLapTime } from '@/lib/f1'
+import { F1DriverAvatar } from './F1DriverAvatar'
 
 /** Colour + letter for one tyre compound (F1 broadcast palette). */
 function tyreStyle(compound: string | null): { bg: string; fg: string; letter: string } | null {
@@ -84,10 +85,10 @@ export function F1Tower({
     <div>
       <div
         aria-hidden="true"
-        className="flex items-center gap-2.5 px-3 py-2 border-b border-fs-line fs-meta !text-[10px] uppercase tracking-wide"
+        className="flex items-center gap-2.5 px-3 py-2 border-b border-fs-line fs-meta !text-xs"
       >
-        <span className="w-6 shrink-0">P</span>
-        <span className="w-1 shrink-0" />
+        <span className="w-6 shrink-0">Pos</span>
+        <span className="w-7 shrink-0" />
         <span className="min-w-0 flex-1">Driver</span>
         <span className="w-6 shrink-0 text-center">Tyre</span>
         <span className="w-16 shrink-0 text-right">Best</span>
@@ -98,34 +99,42 @@ export function F1Tower({
           const d = byNumber.get(car.number)
           const isFastest = car.bestLapSecs != null && car.bestLapSecs === fastestBest
           return (
-            <li key={car.number} className="flex items-center gap-2.5 px-3 py-1.5 text-sm">
-              <span className="fs-mono font-bold w-6 shrink-0 text-fs-muted tabular-nums">
-                {car.position ?? '–'}
-              </span>
+            <li
+              key={car.number}
+              className="relative flex items-center gap-2.5 px-3 py-1.5 text-sm"
+              style={{ background: `linear-gradient(90deg, color-mix(in srgb, ${d?.colour ?? '#5b6b85'} 16%, transparent), transparent 45%)` }}
+            >
               <span
                 aria-hidden="true"
-                className="w-1 self-stretch rounded-full shrink-0"
-                style={{ backgroundColor: d?.colour ?? '#666' }}
+                className="absolute left-0 top-0 bottom-0 w-[3px]"
+                style={{ backgroundColor: d?.colour ?? '#5b6b85' }}
               />
+              <span
+                className="fs-mono font-bold w-6 shrink-0 tabular-nums"
+                style={{ color: car.position === 1 ? '#f5c451' : car.position === 2 ? '#d7dde8' : car.position === 3 ? '#e0995e' : 'var(--color-fs-muted)' }}
+              >
+                {car.position ?? '–'}
+              </span>
+              <F1DriverAvatar code={d?.acronym} number={car.number} name={d?.lastName} colour={d?.colour} size={28} ring={false} />
               <span className="min-w-0 flex-1">
                 {d?.acronym ? (
                   <Link
                     href={`/f1/driver/${encodeURIComponent(d.acronym)}`}
-                    className="font-semibold fs-mono text-[13px] hover:underline"
+                    className="font-semibold text-[13px] hover:underline"
                     prefetch={false}
                   >
                     {d.acronym}
                   </Link>
                 ) : (
-                  <span className="font-semibold fs-mono text-[13px]">#{car.number}</span>
+                  <span className="font-semibold text-[13px]">#{car.number}</span>
                 )}{' '}
                 <span className="text-fs-muted-2 text-xs truncate">
                   {d ? `${d.firstName[0]}. ${d.lastName}` : ''}
                 </span>
                 {car.dnf ? (
-                  <span className="ml-1.5 text-[10px] font-bold text-fs-red">OUT</span>
+                  <span className="ml-1.5 text-[10px] font-bold text-fs-red">Out</span>
                 ) : car.inPit ? (
-                  <span className="ml-1.5 text-[10px] font-bold text-fs-gold">PIT</span>
+                  <span className="ml-1.5 text-[10px] font-bold text-fs-gold">Pit</span>
                 ) : null}
               </span>
               <TyreBadge car={car} />

@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 import { type Team } from '@/data/teams'
 import { teamLogoUrl } from '@/lib/teamLogo'
+import { teamAccent, teamAccent2 } from '@/lib/teamColor'
 
 /**
  * One club in the hub's team grid: big crest, team name set large, and a clear
@@ -13,7 +14,8 @@ import { teamLogoUrl } from '@/lib/teamLogo'
 export default function TeamCard({ team, sport, index = 0 }: { team: Team; sport: string; index?: number }) {
   const [logoFailed, setLogoFailed] = useState(false)
   const url = teamLogoUrl(team)
-  const accent = team.colors.primary
+  const accent = teamAccent(team.sport, team.id) ?? team.colors.primary
+  const accent2 = teamAccent2(team.sport, team.id) ?? accent
 
   return (
     <Link
@@ -30,13 +32,13 @@ export default function TeamCard({ team, sport, index = 0 }: { team: Team; sport
     >
       <span
         aria-hidden="true"
-        className="absolute left-0 top-0 h-full w-1 opacity-70"
-        style={{ background: `linear-gradient(180deg, ${accent}, ${team.colors.secondary})` }}
+        className="absolute left-0 top-0 h-full w-1.5"
+        style={{ background: `linear-gradient(180deg, ${accent}, ${accent2})` }}
       />
       <div className="flex items-center gap-4 text-left pl-1">
         <span
           className="w-16 h-16 shrink-0 grid place-items-center rounded-xl border"
-          style={{ backgroundColor: `${accent}14`, borderColor: `${accent}2e` }}
+          style={{ background: `linear-gradient(135deg, ${accent}33, ${accent2}1a)`, borderColor: `${accent}40` }}
         >
           {logoFailed ? (
             <span className="fs-title text-lg" style={{ color: accent }}>
@@ -54,8 +56,8 @@ export default function TeamCard({ team, sport, index = 0 }: { team: Team; sport
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="fs-title text-lg leading-tight truncate group-hover:text-white">{team.name}</h2>
-          <p className="mt-1.5 inline-flex items-center gap-1.5 fs-mono text-[10px] uppercase tracking-[0.1em] text-fs-muted-2">
-            <span className="px-1.5 py-0.5 rounded" style={{ backgroundColor: `${accent}1f`, color: accent }}>
+          <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-fs-muted-2">
+            <span className="px-2 py-0.5 rounded-full font-semibold" style={{ backgroundColor: `${accent}26`, color: accent }}>
               {team.conference}
             </span>
             <span>{team.division}</span>

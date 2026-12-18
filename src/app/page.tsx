@@ -1,8 +1,7 @@
 import Link from 'next/link'
 import type { Metadata } from 'next'
-import { NewsFeed } from '@/components/NewsFeed'
-import { TodayBoard } from '@/components/home/TodayBoard'
-import { TodayHeading } from '@/components/home/TodayHeading'
+import { Suspense } from 'react'
+import { TonightDesk } from '@/components/home/TonightDesk'
 import { ForYou } from '@/components/home/ForYou'
 import { SportMotif } from '@/components/SportMotif'
 import { sportTheme } from '@/lib/sportTheme'
@@ -27,29 +26,9 @@ export default function HomePage() {
   return (
     <div className={`min-h-screen fs-page ${fontVariables}`}>
       <div className="fs-shell px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        <header className="mb-6 sm:mb-8">
-          <h1 className="fs-title text-4xl sm:text-5xl">
-            <TodayHeading />
-          </h1>
-        </header>
-
-        <div className="grid gap-8 xl:gap-10 lg:grid-cols-[minmax(0,1fr)_22rem] 2xl:grid-cols-[minmax(0,1fr)_26rem] lg:items-start">
-          <section aria-label="Today's games" className="min-w-0">
-            <TodayBoard />
-          </section>
-
-          <aside aria-labelledby="home-stories" className="min-w-0 lg:sticky lg:top-20">
-            <div className="flex items-baseline justify-between gap-3 mb-3">
-              <h2 id="home-stories" className="fs-title text-2xl">
-                Top stories
-              </h2>
-              <Link href="/news" className="fs-meta hover:text-fs-text">
-                All news
-              </Link>
-            </div>
-            <NewsFeed ranking="balanced" limit={10} layout="list" compact initialFilter="all" />
-          </aside>
-        </div>
+        <Suspense fallback={<div className="fs-skeleton h-96" aria-hidden="true" />}>
+          <TonightDesk />
+        </Suspense>
 
         <div className="mt-12 space-y-10">
           <ForYou />

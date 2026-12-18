@@ -145,8 +145,8 @@ export function F1SessionCard({ session, className }: { session: F1SessionItem; 
     >
       <span
         aria-hidden="true"
-        className="shrink-0 grid place-items-center rounded-lg px-2 py-1 text-[10px] font-black tracking-wider text-white"
-        style={{ backgroundColor: '#E10600' }}
+        className="shrink-0 grid place-items-center rounded-lg px-2 py-1 text-xs font-bold text-white"
+        style={{ background: 'linear-gradient(135deg, #ff2d2d, #c4122a)', boxShadow: '0 4px 14px -6px #ff2d2d' }}
       >
         {f1SessionChip(session.type)}
       </span>
@@ -163,7 +163,7 @@ export function F1SessionCard({ session, className }: { session: F1SessionItem; 
         {live ? (
           <span className="inline-flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 rounded-full bg-fs-red animate-pulse" aria-hidden="true" />
-            LIVE
+            Live
           </span>
         ) : (
           when

@@ -78,7 +78,7 @@ export default async function SportPage({
     return (
       <div className="min-h-screen fs-page" style={{ '--glow': `${theme.glow}22` } as React.CSSProperties}>
         <div className="fs-shell px-4 sm:px-6 py-6 sm:py-10">
-          <Link href="/" className="fs-meta hover:text-fs-text inline-block mb-6 transition-colors">&larr; All Leagues</Link>
+          <Link href="/" className="fs-meta hover:text-fs-text inline-block mb-6 transition-colors">&larr; All leagues</Link>
           <SportHero
             sport="F1"
             jumps={[
@@ -107,7 +107,7 @@ export default async function SportPage({
   const jumps = [
     ...(sportKey === 'NFL' ? [{ id: 'schedule', label: 'Schedule' }] : [{ id: 'schedule', label: 'Scores' }]),
     { id: 'standings', label: 'Standings' },
-    { id: 'leaders', label: 'Stat Leaders' },
+    { id: 'leaders', label: 'Stat leaders' },
     { id: 'news', label: 'News' },
     { id: 'teams', label: 'Teams' },
   ]
@@ -115,7 +115,7 @@ export default async function SportPage({
   return (
     <div className="min-h-screen fs-page" style={{ '--glow': `${theme.glow}22` } as React.CSSProperties}>
       <div className="fs-shell px-4 sm:px-6 py-6 sm:py-10">
-        <Link href="/" className="fs-meta hover:text-fs-text inline-block mb-6 transition-colors">&larr; All Leagues</Link>
+        <Link href="/" className="fs-meta hover:text-fs-text inline-block mb-6 transition-colors">&larr; All leagues</Link>
 
         <SportHero sport={sportKey} jumps={jumps} />
 
@@ -126,7 +126,7 @@ export default async function SportPage({
           <section id="schedule" aria-label="Schedule" className="scroll-mt-20">
             <SectionHeader
               eyebrow={sportKey === 'NFL' ? 'Week by week' : 'On the board'}
-              title={sportKey === 'NFL' ? 'Weekly Schedule' : 'Scores & Schedule'}
+              title={sportKey === 'NFL' ? 'Weekly schedule' : 'Scores and schedule'}
               description={copy.schedule}
               tint={theme.accent}
             />
@@ -142,7 +142,7 @@ export default async function SportPage({
               eyebrow="League table"
               title="Standings"
               description={copy.standings}
-              tint={theme.accent}
+              tint={theme.accent2}
             />
             <StandingsTable sport={sportKey} />
           </section>
@@ -150,7 +150,7 @@ export default async function SportPage({
           <section id="leaders" aria-label="Stat leaders" className="scroll-mt-20">
             <SectionHeader
               eyebrow="Top performers"
-              title="Stat Leaders"
+              title="Stat leaders"
               description={copy.leaders}
               tint={theme.accent}
             />
@@ -162,7 +162,7 @@ export default async function SportPage({
               eyebrow="Latest"
               title={`${sportKey} News`}
               description={copy.news}
-              tint={theme.accent}
+              tint={theme.accent2}
             />
             <NewsFeed ranking="balanced" limit={12} leagues={[leagueSlug]} initialFilter={leagueSlug} />
           </section>

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { playerPageHref, type SportKey, type StatLeader } from '@/lib/models'
 import { sportTheme } from '@/lib/sportTheme'
+import { PlayerHeadshot } from './PlayerHeadshot'
 import { EmptyState, ErrorState } from './feedback'
 
 interface LeaderBoard {
@@ -13,23 +14,13 @@ interface LeaderBoard {
   leaders: StatLeader[]
 }
 
-const MEDALS = ['#e8b94c', '#c0c8cc', '#cd7f32']
-
+/** Neutral rank number; the leader's is set brighter. */
 function RankBadge({ rank }: { rank: number }) {
-  const medal = MEDALS[rank - 1]
-  if (medal) {
-    return (
-      <span
-        className="fs-mono text-xs font-bold w-5 h-5 shrink-0 grid place-items-center rounded-full tabular-nums"
-        style={{ backgroundColor: `${medal}22`, color: medal, border: `1px solid ${medal}55` }}
-        title={`Rank ${rank}`}
-      >
-        {rank}
-      </span>
-    )
-  }
   return (
-    <span className="fs-mono text-xs text-fs-muted-2 w-5 h-5 shrink-0 grid place-items-center tabular-nums">
+    <span
+      className={`text-sm w-5 shrink-0 text-center tabular-nums ${rank === 1 ? 'font-bold text-fs-text' : 'font-medium text-fs-muted'}`}
+      title={`Rank ${rank}`}
+    >
       {rank}
     </span>
   )
@@ -80,15 +71,16 @@ export function StatLeaders({ sport }: { sport: SportKey }) {
     <div>
       {seasonNote && <p className="fs-meta mb-3">{seasonNote} — new season not started</p>}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {boards.map((board) => (
+        {boards.map((board, bi) => (
           <section
             key={board.key}
             className="fs-panel overflow-hidden"
             aria-label={`${board.label} leaders`}
+            style={{ '--tint': bi % 2 ? theme.accent2 : theme.accent } as React.CSSProperties}
           >
             <div
               className="flex items-center justify-between px-4 py-3 border-b border-fs-line"
-              style={{ background: `linear-gradient(90deg, ${theme.accent}18, transparent)` }}
+              style={{ background: `linear-gradient(90deg, ${bi % 2 ? theme.accent2 : theme.accent}40, transparent 80%)`, boxShadow: `inset 0 3px 0 ${bi % 2 ? theme.accent2 : theme.accent}` }}
             >
               <h3 className="fs-title text-base">{board.label}</h3>
               <span className="fs-meta">Top {board.leaders.length}</span>
@@ -98,6 +90,7 @@ export function StatLeaders({ sport }: { sport: SportKey }) {
                 const row = (
                   <>
                     <RankBadge rank={l.rank} />
+                    <PlayerHeadshot sport={sport} athleteId={l.playerId} name={l.playerName} size={36} />
                     <span className="flex-1 min-w-0">
                       <span className="block text-sm font-semibold truncate">{l.playerName}</span>
                       {l.teamAbbr && (
@@ -105,8 +98,8 @@ export function StatLeaders({ sport }: { sport: SportKey }) {
                       )}
                     </span>
                     <span
-                      className="fs-mono text-base font-bold tabular-nums shrink-0"
-                      style={l.rank === 1 ? { color: theme.accent } : undefined}
+                      className="text-base font-bold tabular-nums shrink-0"
+                      style={l.rank === 1 ? { color: bi % 2 ? theme.accent2 : theme.accent } : undefined}
                     >
                       {l.value}
                     </span>

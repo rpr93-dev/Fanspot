@@ -486,3 +486,42 @@ input:focus-visible,
   width: 4px;
   background: linear-gradient(var(--away) 0 50%, var(--home) 50% 100%);
 }
+.fs-game-head {
+  background:
+    radial-gradient(70% 160% at 0% 0%, color-mix(in srgb, var(--away) 38%, transparent), transparent 65%),
+    radial-gradient(70% 160% at 100% 0%, color-mix(in srgb, var(--home) 38%, transparent), transparent 65%),
+    color-mix(in srgb, var(--color-fs-panel) 90%, transparent);
+  border-color: color-mix(in srgb, var(--home) 35%, var(--color-fs-line));
+}
+
+/* ---- Tonight desk (home) ---------------------------------------------- */
+.tn-desk { display: grid; gap: 1.5rem; align-items: start; }
+@media (min-width: 1024px) { .tn-desk { grid-template-columns: 22rem minmax(0, 1fr); } }
+@media (min-width: 1600px) { .tn-desk { grid-template-columns: 22rem minmax(0, 1fr) 24rem; } }
+.tn-rail { display: none; }
+@media (min-width: 1600px) { .tn-rail { display: block; position: sticky; top: 5rem; } }
+@media (min-width: 1024px) { .tn-slate { position: sticky; top: 5rem; max-height: calc(100vh - 6rem); overflow-y: auto; padding-right: .25rem; scrollbar-width: thin; } }
+/* Phones: a picked game replaces the list; "All games" brings it back. */
+@media (max-width: 1023px) { .tn-viewing .tn-slate { display: none; } }
+@media (min-width: 1024px) { .tn-back { display: none; } }
+.tn-daybtn { display: grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 10px; border: 1px solid var(--color-fs-line-strong); background: var(--color-fs-panel); font-size: 1.2rem; line-height: 1; }
+.tn-daybtn:hover { border-color: var(--accent); }
+.tn-games { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.tn-group { display: flex; align-items: center; gap: .45rem; margin: .5rem 0 .1rem .2rem; font-weight: 700; font-size: 14px; color: var(--c); }
+.tn-group::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.tn-row { position: relative; display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); align-items: center; gap: .5rem; padding: .7rem .85rem .7rem 1rem; border-radius: 12px; border: 1px solid var(--color-fs-line); background: color-mix(in srgb, var(--color-fs-panel) 88%, transparent); overflow: hidden; transition: border-color .15s, background .15s; }
+.tn-row::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: linear-gradient(var(--away), var(--away) 50%, var(--home) 50%); }
+.tn-row:hover { border-color: var(--color-fs-line-strong); background: var(--color-fs-panel-2); }
+.tn-row-active { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--away) 22%, transparent), transparent 70%), var(--color-fs-panel-2); }
+.tn-when { font-size: 14px; font-weight: 600; color: var(--color-fs-muted-2); }
+.tn-side { display: flex; align-items: center; gap: .5rem; min-width: 0; font-size: 15px; }
+.tn-side small { color: var(--color-fs-muted-2); font-size: 13px; }
+.tn-pick { display: grid; gap: .35rem; height: 100%; padding: 1rem 1.1rem; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--home) 35%, var(--color-fs-line));
+  background: radial-gradient(90% 120% at 0% 0%, color-mix(in srgb, var(--away) 26%, transparent), transparent 70%), radial-gradient(90% 120% at 100% 100%, color-mix(in srgb, var(--home) 22%, transparent), transparent 70%), var(--color-fs-panel-2); }
+.tn-pick:hover { border-color: color-mix(in srgb, var(--home) 70%, var(--color-fs-line)); }
+.tn-wl { display: grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 6px; font-size: 12px; font-weight: 800; background: var(--color-fs-panel-2); color: var(--color-fs-muted-2); }
+.tn-w { background: color-mix(in srgb, #3fcbaf 24%, transparent); color: #7fe6cf; }
+.tn-l { background: color-mix(in srgb, #ff6b57 22%, transparent); color: #ffa597; }
+.tn-badge { font-size: 12px; font-weight: 700; padding: .15rem .5rem; border-radius: 999px; white-space: nowrap; }
+.tn-badge-out { background: color-mix(in srgb, #ff6b57 20%, transparent); color: #ffa597; }
+.tn-badge-q { background: color-mix(in srgb, #f5c451 20%, transparent); color: #f8d77f; }

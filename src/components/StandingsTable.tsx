@@ -78,19 +78,20 @@ export function StandingsTable({ sport }: { sport: SportKey }) {
 
   return (
     <div className="grid gap-6 lg:grid-cols-2 items-start">
-      {groups.map((conf) => (
+      {groups.map((conf, ci) => (
         <section key={conf.name || 'all'} aria-label={conf.name || 'Standings'} className="min-w-0">
           {conf.name && (
             <div className="flex items-center gap-2.5 mb-3">
-              <span className="w-1 h-5 rounded-full" style={{ background: theme.accent }} />
-              <h3 className="fs-title text-lg">{conf.name}</h3>
+              <span className="w-1.5 h-6 rounded-full" style={{ background: `linear-gradient(180deg, ${ci % 2 ? theme.accent2 : theme.accent}, ${ci % 2 ? theme.accent : theme.accent2})` }} />
+              <h3 className="fs-title text-xl">{conf.name}</h3>
             </div>
           )}
           <div className="space-y-5">
             {conf.divisions.map((div) => (
               <div key={div.name || 'all'}>
                 {div.name && (
-                  <h4 className="fs-mono text-[11px] uppercase tracking-[0.14em] text-fs-muted mb-2">
+                  <h4 className="text-sm font-semibold text-fs-muted-2 mb-2 flex items-center gap-2">
+                    <span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: ci % 2 ? theme.accent2 : theme.accent }} />
                     {div.name}
                   </h4>
                 )}
@@ -119,8 +120,6 @@ export function StandingsTable({ sport }: { sport: SportKey }) {
                       </thead>
                       <tbody>
                         {div.teams.map((row, i) => {
-                          const team = teams.find((x) => x.sport === sport && (x.id === row.teamId || x.abbreviation === row.abbr))
-                          const accent = team?.colors.primary ?? theme.accent
                           return (
                             <tr
                               key={row.abbr}
@@ -128,12 +127,7 @@ export function StandingsTable({ sport }: { sport: SportKey }) {
                             >
                               <td className="px-3 py-2.5">
                                 <span
-                                  className="fs-mono text-xs tabular-nums grid place-items-center w-5 h-5 rounded"
-                                  style={
-                                    i === 0
-                                      ? { backgroundColor: `${accent}22`, color: accent }
-                                      : { color: 'var(--color-fs-muted-2)' }
-                                  }
+                                  className={`text-xs tabular-nums grid place-items-center w-5 h-5 ${i === 0 ? 'font-bold text-fs-text' : 'text-fs-muted-2'}`}
                                 >
                                   {i + 1}
                                 </span>
@@ -153,7 +147,7 @@ export function StandingsTable({ sport }: { sport: SportKey }) {
                                 </Link>
                               </td>
                               {columns.map((c) => (
-                                <td key={c.key} className="text-right px-2.5 py-2.5 tabular-nums fs-mono text-[13px]">
+                                <td key={c.key} className="text-right px-2.5 py-2.5 tabular-nums text-[13px]">
                                   {row.extra[c.key] && row.extra[c.key] !== '-' ? row.extra[c.key] : '–'}
                                 </td>
                               ))}

@@ -3,6 +3,7 @@ import { apiFetch } from '@/lib/api-base'
 
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
+import { PlayerHeadshot } from './PlayerHeadshot'
 
 type InjuryTier = 'healthy' | 'probable' | 'questionable' | 'doubtful' | 'out' | 'severe'
 
@@ -28,11 +29,11 @@ interface Starter {
 }
 
 const INJURY_LABEL: Partial<Record<InjuryTier, string>> = {
-  probable: 'PROB',
-  questionable: 'QUES',
-  doubtful: 'DOUBT',
-  out: 'OUT',
-  severe: 'INJ WATCH',
+  probable: 'Probable',
+  questionable: 'Questionable',
+  doubtful: 'Doubtful',
+  out: 'Out',
+  severe: 'Injury watch',
 }
 
 /** A team fields one defense, so it has no depth number the way a QB1 does. NBA rows are
@@ -105,7 +106,7 @@ export default function FantasyWidget({
       className="fs-panel p-6 flex flex-col"
       style={{ '--tint': teamColor, '--tint-border': `${teamColor}20` } as React.CSSProperties}
     >
-      <h2 className="fs-eyebrow mb-1" style={{ '--tint': teamColor } as React.CSSProperties}>Fantasy Outlook</h2>
+      <h2 className="fs-eyebrow mb-1" style={{ '--tint': teamColor } as React.CSSProperties}>Fantasy outlook</h2>
       <p className="fs-meta mb-4">
         {sport.toUpperCase() === 'NBA' ? 'Top fantasy assets by projected value' : 'Current starter at each position'}
       </p>
@@ -127,12 +128,19 @@ export default function FantasyWidget({
               prefetch={false}
               key={s.player?.playerId ?? s.pos}
               href={stealsHref(s)}
-              className="block rounded-lg p-3 transition hover:brightness-125"
-              style={{ backgroundColor: `${teamColor}0c`, border: `1px solid ${teamColor}14` }}
+              className="block rounded-lg p-3 pl-3.5 transition hover:brightness-125"
+              style={{
+                background: `linear-gradient(90deg, ${teamColor}1f, ${teamColor}08 60%)`,
+                border: `1px solid ${teamColor}1f`,
+                boxShadow: `inset 3px 0 0 ${teamColor}`,
+              }}
             >
+              <div className="flex items-start gap-3">
+              <PlayerHeadshot sport={sport} athleteId={s.player?.playerId ?? null} name={s.player?.name ?? s.pos} size={40} className="mt-0.5" />
+              <div className="min-w-0 flex-1">
               <div className="flex items-baseline justify-between gap-2">
                 <div className="flex items-baseline gap-2 min-w-0">
-                  <span className="fs-meta shrink-0">{slotLabel(s.pos, sport)}</span>
+                  <span className="text-xs font-bold shrink-0 rounded px-1.5 py-0.5" style={{ color: `color-mix(in srgb, ${teamColor} 45%, #ffffff)`, backgroundColor: `${teamColor}33` }}>{slotLabel(s.pos, sport)}</span>
                   <span className="text-sm font-medium text-fs-text/85 truncate">
                     {s.player ? s.player.name : '—'}
                   </span>
@@ -146,7 +154,7 @@ export default function FantasyWidget({
                   )}
                 </div>
                 {s.player && s.player.projectedPoints > 0 && (
-                  <span className="text-xs text-fs-muted shrink-0 tabular-nums fs-mono">
+                  <span className="text-xs font-semibold text-fs-text/80 shrink-0 tabular-nums">
                     {s.player.projectedPoints} FP
                   </span>
                 )}
@@ -159,6 +167,8 @@ export default function FantasyWidget({
               ) : (
                 <p className="text-xs text-fs-muted-2 mt-1 leading-snug">{s.reason}</p>
               )}
+              </div>
+              </div>
             </Link>
           ))}
 

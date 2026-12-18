@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import { sportPath } from '@/data/teams'
+import { AmbientColors } from '@/components/AmbientTheme'
+import { teamAccent } from '@/lib/teamColor'
 import { findFanspotTeam, formatTipoff, type NormalizedGame, type SportKey } from '@/lib/models'
 import { GameStatusBadge } from '@/components/scoreboard/GameStatusBadge'
 import { TeamIdentity } from '@/components/scoreboard/TeamIdentity'
@@ -53,8 +55,16 @@ export function GameHeader({ game }: { game: NormalizedGame }) {
     </div>
   )
 
+  const awayColor = teamAccent(game.sport, away.abbr)
+  const homeColor = teamAccent(game.sport, home.abbr)
+
   return (
-    <div className="fs-panel p-4 sm:p-6">
+    <div
+      className="fs-panel fs-game-head p-4 sm:p-6"
+      style={{ '--away': awayColor ?? 'transparent', '--home': homeColor ?? 'transparent' } as React.CSSProperties}
+    >
+      {/* Light the whole page in both teams' colours while this game is open. */}
+      <AmbientColors a={awayColor} b={homeColor} />
       <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
         <span className="fs-meta truncate">
           {game.weekText ?? game.sport} · {dateStr}

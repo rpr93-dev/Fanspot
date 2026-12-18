@@ -154,7 +154,7 @@ export function SessionLive({
                   backgroundColor: /yellow/i.test(live.trackStatus)
                     ? '#facc15'
                     : /red|sc|safety/i.test(live.trackStatus)
-                      ? '#E10600'
+                      ? '#ff2d2d'
                       : '#3fcbaf',
                 }}
               />

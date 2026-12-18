@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { teams } from '@/data/teams'
-import { F1Badge } from './F1Badge'
+import { F1DriverAvatar } from './F1DriverAvatar'
 import { SessionLive } from './SessionLive'
 import { F1StreamPanel } from '@/components/streams/F1StreamPanel'
 import { formatGap, formatLocalDate, formatLocalDateTime, sessionSlug, sessionState } from '@/lib/f1'
@@ -256,23 +256,23 @@ export function WeekendView({
       {/* Weekend hero */}
       <div
         className="rounded-2xl border p-5 sm:p-7 relative overflow-hidden"
-        style={{ borderColor: '#E1060044', background: 'linear-gradient(135deg, #E1060024 0%, #131c2b 55%)' }}
+        style={{ borderColor: '#ff2d2d55', background: 'linear-gradient(135deg, #ff2d2d33 0%, #131c2b 55%, #27f4d214 100%)' }}
       >
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
-          style={{ background: 'radial-gradient(600px 200px at 85% 0%, #E1060018, transparent 70%)' }}
+          style={{ background: 'radial-gradient(600px 220px at 85% 0%, #27f4d222, transparent 70%)' }}
         />
         <div className="relative">
           <div className="flex flex-wrap items-center gap-2 mb-2">
-            <span className="fs-mono text-[11px] font-bold px-2 py-0.5 rounded tabular-nums" style={{ backgroundColor: '#E10600', color: '#fff' }}>
-              {data.round != null ? `ROUND ${data.round}` : 'GRAND PRIX'}
+            <span className="fs-mono text-xs font-bold px-2 py-0.5 rounded tabular-nums" style={{ backgroundColor: '#ff2d2d', color: '#fff' }}>
+              {data.round != null ? `Round ${data.round}` : 'Grand prix'}
             </span>
             <span className="fs-meta">{data.season} season</span>
             {nLive > 0 ? (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded text-white bg-fs-red animate-pulse">● LIVE NOW</span>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded text-white bg-fs-red animate-pulse">● Live now</span>
             ) : nFinal === ordered.length && ordered.length > 0 ? (
-              <span className="text-[11px] font-bold px-2 py-0.5 rounded text-fs-muted bg-white/10">WEEKEND COMPLETE</span>
+              <span className="text-xs font-semibold px-2 py-0.5 rounded" style={{ color: '#27f4d2', background: '#27f4d21f' }}>✓ Weekend complete</span>
             ) : null}
           </div>
           <h1 className="fs-title text-3xl sm:text-5xl">{title}</h1>
@@ -332,9 +332,9 @@ export function WeekendView({
                         aria-hidden="true"
                         className="inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle"
                         style={{
-                          backgroundColor: s.state === 'live' ? '#E10600' : s.state === 'final' ? '#3fcbaf' : 'transparent',
+                          backgroundColor: s.state === 'live' ? '#ff2d2d' : s.state === 'final' ? '#27f4d2' : 'transparent',
                           border: s.state === 'upcoming' ? '1px solid #5e6c63' : undefined,
-                          boxShadow: s.state === 'live' ? '0 0 6px #E10600' : undefined,
+                          boxShadow: s.state === 'live' ? '0 0 6px #ff2d2d' : undefined,
                         }}
                       />
                       {s.name}
@@ -372,11 +372,11 @@ function SessionPanel({
       <div className="flex flex-wrap items-center gap-3 px-4 sm:px-5 pt-4 pb-2">
         <h2 className="fs-title text-xl flex-1">{session.name}</h2>
         <span
-          className={`text-[11px] font-bold px-2 py-0.5 rounded ${
+          className={`text-xs font-semibold px-2 py-0.5 rounded ${
             session.state === 'live' ? 'text-white bg-fs-red animate-pulse' : session.state === 'final' ? 'text-fs-muted bg-white/10' : 'text-fs-gold bg-fs-gold/15'
           }`}
         >
-          {session.state === 'live' ? '● LIVE' : session.state.toUpperCase()}
+          {session.state === 'live' ? '● Live' : session.state === 'final' ? 'Final' : 'Upcoming'}
         </span>
         <span className="fs-mono text-xs text-fs-muted tabular-nums">{fmtDate(session.dateStart)}</span>
         {session.key >= 0 ? (
@@ -404,12 +404,12 @@ function SessionPanel({
           <div className="fs-scroll-x">
           <table className="w-full text-sm">
             <thead>
-              <tr className="fs-meta !text-[10px] text-left border-b border-fs-line">
-                <th scope="col" className="font-medium pl-4 sm:pl-5 pr-2 py-2 w-14">POS</th>
-                <th scope="col" className="font-medium py-2 pr-2">DRIVER</th>
-                <th scope="col" className="font-medium py-2 pr-2 hidden md:table-cell">TEAM</th>
-                <th scope="col" className="font-medium py-2 pr-2 text-right">GAP</th>
-                <th scope="col" className="font-medium py-2 pl-2 pr-4 sm:pr-5 text-right">PTS</th>
+              <tr className="fs-meta !text-xs text-left border-b border-fs-line">
+                <th scope="col" className="font-medium pl-4 sm:pl-5 pr-2 py-2 w-14">Pos</th>
+                <th scope="col" className="font-medium py-2 pr-2">Driver</th>
+                <th scope="col" className="font-medium py-2 pr-2 hidden md:table-cell">Team</th>
+                <th scope="col" className="font-medium py-2 pr-2 text-right">Gap</th>
+                <th scope="col" className="font-medium py-2 pl-2 pr-4 sm:pr-5 text-right">Pts</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-fs-line">
@@ -427,18 +427,16 @@ function SessionPanel({
                     </td>
                     <td className="py-2 pr-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="w-24 shrink-0 hidden sm:inline-flex">
-                          <F1Badge abbr={d?.teamAbbr} primary={d?.colour} size="sm" />
-                        </span>
+                        <F1DriverAvatar code={d?.acronym} number={r.driverNumber} name={d?.lastName} colour={d?.colour} size={32} />
                         <span className="min-w-0">
                           {d ? (
-                            <Link href={`/f1/driver/${encodeURIComponent(d.acronym)}`} className="font-bold fs-mono text-[13px] hover:underline" prefetch={false}>
+                            <Link href={`/f1/driver/${encodeURIComponent(d.acronym)}`} className="font-bold text-[13px] hover:underline" prefetch={false}>
                               {d.acronym}
                             </Link>
                           ) : (
-                            <span className="font-bold fs-mono text-[13px]">#{r.driverNumber}</span>
+                            <span className="font-bold text-[13px]">#{r.driverNumber}</span>
                           )}{' '}
-                          {status ? <span className="text-[10px] font-bold text-fs-red">{status}</span> : null}
+                          {status ? <span className="text-xs font-semibold text-fs-red">{status}</span> : null}
                           <span className="block text-fs-muted-2 text-xs truncate">
                             {d ? `${d.firstName} ${d.lastName}` : 'Classification pending'}
                             <span className="md:hidden">{d?.teamAbbr ? ` · ${d.teamAbbr}` : ''}</span>

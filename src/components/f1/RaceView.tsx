@@ -32,7 +32,7 @@ function fmtDate(iso: string): string {
  * track map, position tower and race control on the right (SessionLive owns
  * the polling and degrades gracefully when timing is unavailable).
  */
-export function RaceView({ sessionKey, teamColor = '#E10600' }: { sessionKey?: string; teamColor?: string }) {
+export function RaceView({ sessionKey, teamColor = '#ff2d2d' }: { sessionKey?: string; teamColor?: string }) {
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [sessionError, setSessionError] = useState(false)
   const [sessionReload, setSessionReload] = useState(0)
@@ -94,7 +94,7 @@ export function RaceView({ sessionKey, teamColor = '#E10600' }: { sessionKey?: s
                   : 'text-fs-gold bg-fs-gold/15'
             }`}
           >
-            {isLive ? '● LIVE' : state === 'final' ? 'FINAL' : 'UPCOMING'}
+            {isLive ? '● Live' : state === 'final' ? 'Final' : 'Upcoming'}
           </span>
         </div>
         <h1 className="fs-title text-3xl sm:text-4xl mt-2">Race Center</h1>

@@ -157,19 +157,19 @@ export default function StandingsBox({
           <div className="animate-fade-in-up space-y-5" style={{ animationDelay: '100ms' }}>
             {filteredStandings.map((conf) => (
               <div key={conf.name}>
-                <p className="fs-meta mb-3 text-[11px]">{conf.name}</p>
+                <p className="text-sm font-semibold text-fs-text mb-3 flex items-center gap-2"><span aria-hidden="true" className="w-1 h-4 rounded-full" style={{ background: teamColor }} />{conf.name}</p>
                 {conf.divisions.map((div) => {
                   const leaderRecord = div.teams[0]?.record ?? ''
                   return (
                     <div key={div.name} className={compact ? 'mb-2' : 'mb-4'}>
-                      <p className="mb-1.5 px-1 text-[10px] uppercase tracking-[0.16em] text-fs-muted-2">
+                      <p className="mb-1.5 px-1 text-xs font-medium text-fs-muted-2">
                         {div.name}
                       </p>
 
                       {/* column header */}
                       <div
-                        className="flex items-center gap-1 px-2 py-1 text-[10px] uppercase tracking-wider fs-mono"
-                        style={{ color: `${teamColor}90` }}
+                        className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium"
+                        style={{ color: 'var(--color-fs-muted)' }}
                       >
                         <span className="w-5 text-center shrink-0">#</span>
                         <span className="w-4 shrink-0" />
@@ -196,14 +196,14 @@ export default function StandingsBox({
                                 compact ? 'py-0.5' : 'py-1'
                               } ${isMyTeam ? 'shadow-sm' : ''}`}
                               style={{
-                                backgroundColor: isMyTeam ? `${teamColor}16` : 'transparent',
-                                border: `1px solid ${isMyTeam ? `${teamColor}30` : 'transparent'}`,
+                                backgroundColor: isMyTeam ? `${teamColor}26` : 'transparent',
+                                border: `1px solid ${isMyTeam ? `${teamColor}4d` : 'transparent'}`,
                                 '--card-color': teamColor,
                               } as React.CSSProperties}
                             >
                               {/* rank */}
                               <span
-                                className={`w-5 text-center shrink-0 text-[11px] fs-mono ${
+                                className={`w-5 text-center shrink-0 text-[11px] tabular-nums ${
                                   isMyTeam ? 'text-fs-text font-semibold' : 'text-fs-muted-2'
                                 }`}
                               >
@@ -215,7 +215,7 @@ export default function StandingsBox({
                                 {playoff ? (
                                   <span
                                     className="h-1.5 w-1.5 rounded-full"
-                                    style={{ backgroundColor: `${teamColor}80` }}
+                                    style={{ backgroundColor: 'var(--color-fs-muted-2)' }}
                                     title="Playoff position"
                                   />
                                 ) : (
@@ -245,7 +245,7 @@ export default function StandingsBox({
 
                               {/* record */}
                               <span
-                                className={`w-11 text-right shrink-0 text-xs fs-mono tabular-nums ${
+                                className={`w-11 text-right shrink-0 text-xs tabular-nums ${
                                   isMyTeam ? 'text-fs-text font-semibold' : 'text-fs-muted'
                                 }`}
                               >
@@ -254,7 +254,7 @@ export default function StandingsBox({
 
                               {!compact && (
                                 <span
-                                  className={`w-10 text-right shrink-0 text-xs fs-mono tabular-nums ${
+                                  className={`w-10 text-right shrink-0 text-xs tabular-nums ${
                                     isMyTeam ? 'text-fs-text' : 'text-fs-muted-2'
                                   }`}
                                 >
@@ -263,7 +263,7 @@ export default function StandingsBox({
                               )}
                               {!compact && (
                                 <span
-                                  className={`w-8 text-right shrink-0 text-[11px] fs-mono tabular-nums ${
+                                  className={`w-8 text-right shrink-0 text-[11px] tabular-nums ${
                                     isMyTeam ? 'text-fs-text' : 'text-fs-muted-2'
                                   }`}
                                 >
@@ -281,13 +281,14 @@ export default function StandingsBox({
             ))}
 
             {/* legend */}
-            <div className="flex items-center gap-3 px-1 pt-1 text-[10px] text-fs-muted-2 fs-mono uppercase tracking-wider">
+            <div className="flex items-center gap-3 px-1 pt-1 text-[11px] text-fs-muted-2">
+
               <span className="flex items-center gap-1.5">
                 <span
                   className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: `${teamColor}80` }}
+                  style={{ backgroundColor: 'var(--color-fs-muted-2)' }}
                 />
-                playoff
+                Playoff spot
               </span>
               <span className="flex items-center gap-1">
                 <span className="inline-block h-px w-3 bg-current opacity-40" />

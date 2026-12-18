@@ -154,9 +154,9 @@ export function GlobalScoreboard({
             }}
           />
           {totalLive > 0 && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold tracking-wider bg-fs-red/15 text-fs-red">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-fs-red/15 text-fs-red">
               <span className="w-1.5 h-1.5 rounded-full bg-fs-red animate-pulse" aria-hidden="true" />
-              {totalLive} LIVE
+              {totalLive} live
             </span>
           )}
         </div>
@@ -202,7 +202,7 @@ export function GlobalScoreboard({
             return (
               <div key={sport}>
                 <div className="flex items-center gap-2.5 mb-2">
-                  <span className="w-1 h-4 rounded-full shrink-0" style={{ background: theme.accent }} />
+                  <span className="w-1.5 h-5 rounded-full shrink-0" style={{ background: `linear-gradient(180deg, ${theme.accent}, ${theme.accent2})` }} />
                   <span className="fs-title text-base">{sport}</span>
                   <span className="fs-meta opacity-70">
                     · {games.length} game{games.length === 1 ? '' : 's'}
@@ -210,7 +210,7 @@ export function GlobalScoreboard({
                   {live > 0 && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-fs-red">
                       <span className="w-1.5 h-1.5 rounded-full bg-fs-red animate-pulse" aria-hidden="true" />
-                      {live} LIVE
+                      {live} live
                     </span>
                   )}
                 </div>

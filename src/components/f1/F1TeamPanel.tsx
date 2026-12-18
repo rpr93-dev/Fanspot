@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import type { Team } from '@/data/teams'
 import { F1Badge } from './F1Badge'
+import { F1DriverAvatar, F1DriverPortrait, f1TeamColour } from './F1DriverAvatar'
 import { ErrorState } from '@/components/feedback'
 
 interface ConstructorData {
@@ -34,7 +35,7 @@ interface NewsArticle {
  * cards linking to driver profiles, per-race both-cars table, and fresh
  * team news.
  */
-export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string }) {
+export function F1TeamPanel({ team }: { team: Team; teamColor: string }) {
   const [standings, setStandings] = useState<any | null>(null)
   const [next, setNext] = useState<any | null>(null)
   const [detail, setDetail] = useState<ConstructorData | null>(null)
@@ -43,7 +44,8 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
   const [detailFailed, setDetailFailed] = useState(false)
   const [newsFailed, setNewsFailed] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
-  const primary = team.colors.primary
+  const primary = f1TeamColour(team.abbreviation)
+  const secondary = team.colors.secondary
 
   useEffect(() => {
     let cancelled = false
@@ -76,36 +78,50 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
     <div className="space-y-8">
       <Link href="/f1" className="fs-meta hover:text-fs-text inline-block">← All of F1</Link>
 
-      {/* Hero in livery colours */}
-      <div className="rounded-2xl border p-5 sm:p-7 relative overflow-hidden" style={{ borderColor: `${primary}55`, background: `linear-gradient(135deg, ${primary}2e 0%, #131c2b 55%)` }}>
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 pointer-events-none"
-          style={{ background: `linear-gradient(120deg, ${primary}40 0%, transparent 45%, transparent 60%, ${team.colors.secondary}33 100%)` }}
-        />
-        <div className="relative flex items-center gap-4">
-          <F1Badge abbr={team.abbreviation} size="xl" />
-          <div>
-            <p className="fs-eyebrow mb-1" style={{ '--tint': teamColor } as React.CSSProperties}>Constructor · {team.abbreviation}</p>
-            <h1 className="fs-title text-3xl sm:text-5xl leading-none">{team.name}</h1>
+      {/* Hero in livery colours: big logo, stats, both drivers standing in */}
+      <div
+        className="relative overflow-hidden rounded-2xl border"
+        style={{
+          borderColor: `color-mix(in srgb, ${primary} 55%, transparent)`,
+          background: `linear-gradient(125deg, color-mix(in srgb, ${primary} 55%, #0c1320) 0%, color-mix(in srgb, ${primary} 20%, #131c2b) 50%, #131c2b 100%)`,
+          boxShadow: `0 30px 80px -45px ${primary}`,
+        }}
+      >
+        <span aria-hidden="true" className="absolute -left-24 -top-24 h-80 w-80 rounded-full opacity-35 blur-3xl" style={{ background: primary }} />
+        <div className="relative flex flex-col lg:flex-row lg:items-end">
+          <div className="flex-1 min-w-0 p-5 sm:p-8">
+            <p className="fs-eyebrow mb-4" style={{ '--tint': primary } as React.CSSProperties}>Constructor{detail?.season ? ` · ${detail.season} season` : ''}</p>
+            <F1Badge abbr={team.abbreviation} size="xl" />
+            <h1 className="fs-title text-4xl sm:text-6xl leading-none mt-4">{team.name}</h1>
+            <dl className="grid grid-cols-3 gap-2 sm:gap-3 mt-6 max-w-xl">
+              {[
+                ['Championship', row?.position != null ? `P${row.position}` : detail?.constructor?.position != null ? `P${detail.constructor.position}` : '–'],
+                ['Points', row?.points ?? detail?.constructor?.points ?? '–'],
+                ['Wins', row?.wins ?? detail?.constructor?.wins ?? '–'],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-xl px-3 py-2.5 sm:px-4 sm:py-3 bg-black/25 border border-white/10">
+                  <dd className="fs-mono text-xl sm:text-2xl font-bold">{value}</dd>
+                  <dt className="fs-meta !text-xs mt-0.5">{label}</dt>
+                </div>
+              ))}
+            </dl>
           </div>
-        </div>
-        <div className="relative grid grid-cols-3 gap-3 mt-6">
-          {[
-            ['Championship', row?.position != null ? `P${row.position}` : detail?.constructor?.position != null ? `P${detail.constructor.position}` : '–'],
-            ['Points', row?.points ?? detail?.constructor?.points ?? '–'],
-            ['Wins', row?.wins ?? detail?.constructor?.wins ?? '–'],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-xl p-3 sm:p-4 text-center border" style={{ backgroundColor: `${primary}14`, borderColor: `${primary}38` }}>
-              <p className="fs-mono text-xl sm:text-2xl font-bold tabular-nums">{value}</p>
-              <p className="fs-meta mt-1">{label}</p>
+          {drivers.length > 0 ? (
+            <div className="flex justify-center gap-0 px-4 lg:pr-8 -mt-2 lg:mt-0">
+              {drivers.slice(0, 2).map((d: any) => (
+                <F1DriverPortrait
+                  key={d.code ?? d.name}
+                  code={d.code}
+                  name={d.name}
+                  colour={primary}
+                  className="w-40 sm:w-56 xl:w-64 aspect-square -mx-3"
+                />
+              ))}
             </div>
-          ))}
+          ) : null}
         </div>
         {/* Livery strip */}
-        <div aria-hidden="true" className="relative mt-5 h-2 rounded-full overflow-hidden" style={{ background: '#ffffff10' }}>
-          <div className="h-full w-full" style={{ background: `linear-gradient(90deg, ${primary} 0%, ${primary} 60%, ${team.colors.secondary} 60%, ${team.colors.secondary} 100%)` }} />
-        </div>
+        <div aria-hidden="true" className="relative h-1.5 w-full" style={{ background: `linear-gradient(90deg, ${primary} 0%, ${primary} 65%, ${secondary} 65%, ${secondary} 100%)` }} />
       </div>
 
       {/* Body: drivers/results and news/next-race sit side-by-side on desktop. */}
@@ -123,17 +139,28 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
             <Link
               key={d.code ?? d.name}
               href={d.code ? `/f1/driver/${encodeURIComponent(d.code)}` : '/f1'}
-              className="block p-4 rounded-xl border transition hover:-translate-y-0.5 hover:brightness-125"
-              style={{ borderColor: `${primary}44`, background: `linear-gradient(135deg, ${primary}1a 0%, #131c2b 60%)` }}
+              className="group relative block overflow-hidden rounded-2xl border p-4 transition hover:-translate-y-0.5 hover:brightness-110"
+              style={{
+                borderColor: `color-mix(in srgb, ${primary} 45%, transparent)`,
+                background: `linear-gradient(135deg, color-mix(in srgb, ${primary} 30%, #131c2b) 0%, #131c2b 70%)`,
+              }}
               prefetch={false}
             >
-              <div className="flex items-center gap-3">
-                <span aria-hidden="true" className="w-10 h-10 rounded-xl grid place-items-center text-xs font-black text-white shrink-0" style={{ backgroundColor: primary }}>
-                  {d.code ?? '?'}
-                </span>
+              <div className="flex items-center gap-4">
+                <F1DriverAvatar code={d.code} name={d.name} colour={primary} size={64} />
                 <span className="min-w-0 flex-1">
-                  <span className="fs-title text-lg block truncate">{d.name}</span>
-                  <span className="fs-meta">{d.code ?? ''} · P{d.position} · {d.points} PTS · {d.wins} WINS →</span>
+                  <span className="fs-title text-lg block truncate group-hover:underline underline-offset-2">{d.name}</span>
+                  <span className="fs-meta block">P{d.position} in the championship</span>
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2 text-center">
+                <span className="rounded-lg bg-black/25 py-1.5">
+                  <span className="fs-mono font-bold block">{d.points}</span>
+                  <span className="fs-meta !text-xs">Points</span>
+                </span>
+                <span className="rounded-lg bg-black/25 py-1.5">
+                  <span className="fs-mono font-bold block">{d.wins}</span>
+                  <span className="fs-meta !text-xs">Wins</span>
                 </span>
               </div>
             </Link>
@@ -161,9 +188,25 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
                   <span className="fs-mono text-fs-muted-2 w-8 shrink-0 tabular-nums">R{r.round}</span>
                   <span className="min-w-0 flex-1">
                     <span className="font-semibold block truncate">{r.name}</span>
-                    <span className="text-fs-muted-2 text-xs">
-                      {r.cars.map((c) => `${c.code ?? '?'} P${c.positionText ?? '–'}`).join(' · ')}{r.locality ? ` · ${r.locality}` : ''}
-                    </span>
+                    {r.locality ? <span className="fs-meta !text-xs block truncate">{r.locality}</span> : null}
+                  </span>
+                  <span className="flex items-center gap-2 sm:gap-3 shrink-0">
+                    {r.cars.map((c) => {
+                      const pos = Number(c.position)
+                      const classified = c.positionText === c.position && Number.isFinite(pos)
+                      return (
+                        <span key={c.code ?? c.name} className="flex items-center gap-1.5" title={`${c.name}: ${classified ? `P${c.position}` : c.positionText ?? c.status ?? '–'}`}>
+                          <span className="hidden sm:inline-flex"><F1DriverAvatar code={c.code} name={c.name} colour={primary} size={24} ring={false} /></span>
+                          <span className="sm:hidden text-xs text-fs-muted-2">{c.code}</span>
+                          <span
+                            className="fs-mono text-xs font-bold w-8 text-left"
+                            style={{ color: !classified ? '#ff6b57' : pos === 1 ? '#f5c451' : pos <= 3 ? '#d7dde8' : c.points > 0 ? `color-mix(in srgb, ${primary} 60%, white)` : 'var(--color-fs-muted)' }}
+                          >
+                            {classified ? `P${pos}` : c.positionText ?? '–'}
+                          </span>
+                        </span>
+                      )
+                    })}
                   </span>
                   {r.points > 0 ? <span className="fs-mono text-xs font-bold text-fs-gold tabular-nums">+{r.points}</span> : <span className="fs-mono text-xs text-fs-muted-2">–</span>}
                 </Link>
@@ -206,8 +249,8 @@ export function F1TeamPanel({ team, teamColor }: { team: Team; teamColor: string
       </section>
 
       {next ? (
-        <section aria-label="Next race" className="fs-panel p-4 sm:p-5">
-          <h2 className="fs-title text-xl mb-1">Next Race</h2>
+        <section aria-label="Next race" className="fs-panel p-4 sm:p-5" style={{ '--tint': primary } as React.CSSProperties}>
+          <h2 className="fs-title text-xl mb-1">Next race</h2>
           <p className="text-sm"><span className="font-semibold">{next.name}</span>{' '}
             <span className="text-fs-muted">{next.locality ?? next.country ?? ''} · {new Date(next.startIso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
           </p>

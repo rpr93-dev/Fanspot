@@ -19,9 +19,9 @@ export default function F1Page() {
         <SportHero
           sport="F1"
           jumps={[
-            { id: 'calendar', label: 'Calendar' },
             { id: 'standings', label: 'Standings' },
-            { id: 'constructors', label: 'Constructors' },
+            { id: 'constructors', label: 'Teams' },
+            { id: 'calendar', label: 'Calendar' },
             { id: 'news', label: 'News' },
           ]}
         />
