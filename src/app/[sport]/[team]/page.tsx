@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 import { notFound, redirect } from 'next/navigation'
 import { teams, sportConfig } from '@/data/teams'
 import { TeamDashboard } from './TeamDashboard'
+import { TeamRankBlock } from '@/components/advanced-stats/TeamRankBlock'
+import { advancedSport } from '@/lib/advanced-stats/enabled'
 import { F1TeamPanel } from '@/components/f1/F1TeamPanel'
 
 interface TeamPageParams {
@@ -59,5 +61,13 @@ export default async function TeamPage({ params }: { params: Promise<TeamPagePar
       </div>
     )
   }
-  return <TeamDashboard key={`${sport}/${team}`} sport={sport} teamId={team} />
+  const ranked = advancedSport(sport)
+  return (
+    <TeamDashboard
+      key={`${sport}/${team}`}
+      sport={sport}
+      teamId={team}
+      rankings={ranked && <TeamRankBlock sport={ranked} teamId={team} />}
+    />
+  )
 }

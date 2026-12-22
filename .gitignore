@@ -41,3 +41,6 @@ prop-model/line-refresh.log
 
 # auto-deploy lock/log/state
 .deploy/
+
+# downloaded advanced-stats data (Next Gen Stats, team rankings)
+.cache/

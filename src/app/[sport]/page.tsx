@@ -14,6 +14,7 @@ import { fetchCurrentNflWeek } from '@/lib/scheduleWeek'
 import { NFL_WEEKS } from '@/lib/season-types'
 import { normalizeSportKey } from '@/lib/models'
 import { sportTheme } from '@/lib/sportTheme'
+import { advancedSport } from '@/lib/advanced-stats/enabled'
 import { F1Hub } from '@/components/f1/F1Hub'
 import { RedzoneBanner } from '@/components/streams/RedzoneBoard'
 
@@ -113,12 +114,19 @@ export default async function SportPage({
     { id: 'teams', label: 'Teams' },
   ]
 
+  const advancedLinks = advancedSport(sportKey)
+    ? [
+        { href: `/${leagueSlug}/next-gen-stats`, label: 'Next Gen Stats' },
+        { href: `/${leagueSlug}/team-rankings`, label: 'Team rankings' },
+      ]
+    : []
+
   return (
     <div className="min-h-screen fs-page" style={{ '--glow': `${theme.glow}22` } as React.CSSProperties}>
       <div className="fs-shell px-4 sm:px-6 py-6 sm:py-10">
         <Link href="/" className="fs-meta hover:text-fs-text inline-block mb-6 transition-colors">&larr; All leagues</Link>
 
-        <SportHero sport={sportKey} jumps={jumps} />
+        <SportHero sport={sportKey} jumps={jumps} links={advancedLinks} />
 
         {/* RedZone appears automatically while Sunday games are live. */}
         {sportKey === 'NFL' && <RedzoneBanner className="mb-9" />}
