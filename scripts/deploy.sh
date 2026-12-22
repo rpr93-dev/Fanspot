@@ -6,9 +6,11 @@
 #   scripts/deploy.sh --poll                     # cron safety net (both repos)
 #
 # It fetches the prod branches (main/master) from both mirrors, checks out the
-# pushed commit, builds, and restarts the pm2 `fanspot` process. A failed build
-# is rolled back to the previously deployed commit and rebuilt, so a bad push
-# never leaves the site serving a half-written .next.
+# pushed commit, builds beside the running build (.next-build), swaps the two
+# and restarts the pm2 `fanspot` process. When anything fails, the previous
+# commit, dependencies and build are put back, so the site keeps serving. The
+# poll then leaves that commit alone for 6 hours; to retry sooner, redeliver
+# the webhook or delete .deploy/failed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,8 +18,8 @@ STATE_DIR="$ROOT/.deploy"
 LOG="$STATE_DIR/deploy.log"
 LOCK="$STATE_DIR/deploy.lock"
 PM2_HOME="${PM2_HOME:-/home/kc-llm/.pm2}"
-NPM=/usr/bin/npm
-PM2=/usr/bin/pm2
+NPM="${DEPLOY_NPM:-/usr/bin/npm}"
+PM2="${DEPLOY_PM2:-/usr/bin/pm2}"
 
 PERSONAL_REPO="rpr93-dev/Fanspot"
 KHANNA_REPO="Khanna-Consulting/Fanspot"
@@ -106,6 +108,16 @@ if [ "$TARGET" = "$CURRENT" ]; then
   log "code already at $TARGET but the running build is ${DEPLOYED:-unknown}; rebuilding"
 fi
 
+FAILED_FILE="$STATE_DIR/failed"
+if [ "$MODE" = "poll" ] && [ "$TARGET" = "$(cat "$FAILED_FILE" 2>/dev/null || true)" ] \
+   && [ -n "$(find "$FAILED_FILE" -mmin -360)" ]; then
+  log "skipping $TARGET: it failed less than 6 hours ago"
+  exit 0
+fi
+
+# Every build rewrites this generated file; it must not count as a local edit.
+reset_generated() { git -C "$ROOT" checkout -q -- next-env.d.ts 2>/dev/null || true; }
+reset_generated
 if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   log "tracked working tree is dirty; refusing to deploy"
   git -C "$ROOT" status --porcelain --untracked-files=no >>"$LOG"
@@ -126,9 +138,72 @@ else
   git -C "$ROOT" checkout -q --detach "$TARGET"
 fi
 
-if ! git -C "$ROOT" diff --quiet "$PREV" "$TARGET" -- package.json package-lock.json; then
+build() { # dist-dir
+  ( cd "$ROOT" && rm -rf "$1" && NEXT_DIST_DIR="$1" NEXT_TELEMETRY_DISABLED=1 "$NPM" run build )
+}
+restart() { PM2_HOME="$PM2_HOME" "$PM2" restart fanspot --update-env; }
+
+MODULES_PREV="$STATE_DIR/node_modules.prev"
+rm -rf "$ROOT/.next-prev"
+
+roll_back() { # reason
+  log "$1 for $TARGET; rolling back to $PREV"
+  printf '%s\n' "$TARGET" >"$FAILED_FILE"
+  reset_generated
+  if [ "$MOVED_BRANCH" = 1 ]; then
+    git -C "$ROOT" checkout -q -B main "$PREV"
+  else
+    git -C "$ROOT" checkout -q --detach "$PREV"
+  fi
+  if [ -d "$MODULES_PREV" ]; then
+    rm -rf "$ROOT/node_modules"
+    mv "$MODULES_PREV" "$ROOT/node_modules"
+  fi
+  if [ -d "$ROOT/.next-prev" ]; then
+    rm -rf "$ROOT/.next"
+    mv "$ROOT/.next-prev" "$ROOT/.next"
+  fi
+  rm -rf "$ROOT/.next-build"
+  if [ -f "$ROOT/.next/BUILD_ID" ]; then
+    restore_venv
+    log "previous build kept"
+  else
+    # No earlier build to fall back on (a first deploy, or a commit too old to
+    # know NEXT_DIST_DIR built over it).
+    log "no previous build on disk; rebuilding $PREV"
+    if build .next >>"$LOG" 2>&1; then
+      log "rollback build ok"
+      printf '%s\n' "$PREV" >"$DEPLOYED_FILE"
+    else
+      log "rollback build FAILED; site may be down"
+    fi
+    reset_generated
+    restore_venv
+  fi
+  # The app loads some files on demand, so start it again on the restored ones.
+  restart >>"$LOG" 2>&1 || log "pm2 restart failed during rollback"
+  exit 1
+}
+
+# Turbopack chokes on prop-model/.venv, so it moves outside the tree for the build.
+VENV="$ROOT/prop-model/.venv"
+VENV_TMP="/tmp/fanspot-deploy-venv.$$"
+VENV_MOVED=0
+restore_venv() {
+  if [ "$VENV_MOVED" = 1 ] && [ -d "$VENV_TMP" ]; then
+    rm -rf "$VENV"
+    mv "$VENV_TMP" "$VENV"
+    VENV_MOVED=0
+  fi
+}
+trap restore_venv EXIT
+
+# A backup still on disk means a deploy was cut off halfway through this step.
+if [ -d "$MODULES_PREV" ] || ! git -C "$ROOT" diff --quiet "$PREV" "$TARGET" -- package.json package-lock.json; then
   log "package files changed; npm ci"
-  ( cd "$ROOT" && "$NPM" ci --no-audit --no-fund ) >>"$LOG" 2>&1 || { log "npm ci failed"; exit 1; }
+  # Hard links: instant, and npm replaces files rather than writing into them.
+  if [ -d "$ROOT/node_modules" ] && [ ! -d "$MODULES_PREV" ]; then cp -al "$ROOT/node_modules" "$MODULES_PREV"; fi
+  ( cd "$ROOT" && "$NPM" ci --no-audit --no-fund ) >>"$LOG" 2>&1 || roll_back "npm ci FAILED"
 fi
 
 # V6 (the standard prop model) imports nflreadpy/polars/lightgbm, which only
@@ -151,53 +226,30 @@ if ! ls "$ROOT"/prop-model/cache/v6/models/*.pkl >/dev/null 2>&1; then
   log "WARNING: no frozen V6 models under prop-model/cache/v6/models"
 fi
 
-# Turbopack chokes on prop-model/.venv, so move it outside the tree for the build.
-VENV="$ROOT/prop-model/.venv"
-VENV_TMP="/tmp/fanspot-deploy-venv.$$"
-VENV_MOVED=0
-restore_venv() {
-  if [ "$VENV_MOVED" = 1 ] && [ -d "$VENV_TMP" ]; then
-    rm -rf "$VENV"
-    mv "$VENV_TMP" "$VENV"
-    VENV_MOVED=0
-  fi
-}
-trap restore_venv EXIT
 if [ -d "$VENV" ]; then mv "$VENV" "$VENV_TMP"; VENV_MOVED=1; fi
 
-build() { ( cd "$ROOT" && rm -rf .next && NEXT_TELEMETRY_DISABLED=1 "$NPM" run build ); }
-
-if build >>"$LOG" 2>&1; then
-  restore_venv
-  # The first V6 request would download ~100 MB of nflreadpy sources inside the
-  # route's 170 s timeout; warm them in the background instead of blocking deploy.
-  if [ -x "$ROOT/prop-model/.venv/bin/python" ]; then
-    ( cd "$ROOT/prop-model" && nohup .venv/bin/python -m propmodel.cli --warm-v6-sources \
-        --cache-dir "$ROOT/prop-model/cache" >>"$STATE_DIR/v6-warm.log" 2>&1 & ) \
-      || log "WARNING: could not start the V6 source warm-up"
-  fi
-  log "build ok; restarting pm2"
-  if PM2_HOME="$PM2_HOME" "$PM2" restart fanspot --update-env >>"$LOG" 2>&1; then
-    printf '%s\n' "$TARGET" >"$DEPLOYED_FILE"
-    log "deployed $TARGET (prev $PREV)"
-    exit 0
-  fi
-  log "pm2 restart failed"
-  exit 1
-fi
-
-log "build FAILED for $TARGET; rolling back to $PREV"
-if [ "$MOVED_BRANCH" = 1 ]; then
-  git -C "$ROOT" checkout -q -B main "$PREV"
-else
-  git -C "$ROOT" checkout -q --detach "$PREV"
-fi
-if build >>"$LOG" 2>&1; then
-  log "rollback build ok"
-  printf '%s\n' "$PREV" >"$DEPLOYED_FILE"
-else
-  log "rollback build FAILED; site may be down"
-fi
+# The old build's generated types name the old pages and would fail the type
+# check when a page was removed; the running server never reads them.
+rm -rf "$ROOT/.next/types"
+build .next-build >>"$LOG" 2>&1 || roll_back "build FAILED"
 restore_venv
-PM2_HOME="$PM2_HOME" "$PM2" restart fanspot --update-env >>"$LOG" 2>&1 || true
-exit 1
+# Missing only when the target is too old to know NEXT_DIST_DIR: it built in .next.
+if [ -d "$ROOT/.next-build" ]; then
+  if [ -d "$ROOT/.next" ]; then mv "$ROOT/.next" "$ROOT/.next-prev"; fi
+  mv "$ROOT/.next-build" "$ROOT/.next"
+fi
+
+log "build ok; restarting pm2"
+restart >>"$LOG" 2>&1 || roll_back "pm2 restart FAILED"
+printf '%s\n' "$TARGET" >"$DEPLOYED_FILE"
+rm -rf "$FAILED_FILE" "$MODULES_PREV" "$ROOT/.next-prev"
+reset_generated
+log "deployed $TARGET (prev $PREV)"
+
+# The first V6 request would download ~100 MB of nflreadpy sources inside the
+# route's 170 s timeout; warm them in the background instead of blocking deploy.
+if [ -x "$ROOT/prop-model/.venv/bin/python" ]; then
+  ( cd "$ROOT/prop-model" && nohup .venv/bin/python -m propmodel.cli --warm-v6-sources \
+      --cache-dir "$ROOT/prop-model/cache" >>"$STATE_DIR/v6-warm.log" 2>&1 & ) \
+    || log "WARNING: could not start the V6 source warm-up"
+fi

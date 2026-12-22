@@ -11,6 +11,8 @@ const basePath = '/fanspot'
 
 const nextConfig: NextConfig = {
   basePath,
+  // scripts/deploy.sh builds beside the live .next and swaps the two when it succeeds.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   redirects: async () => [
     // The app serves nothing at the bare root (everything lives under
     // basePath), so send root hits to /fanspot instead of a 404.
