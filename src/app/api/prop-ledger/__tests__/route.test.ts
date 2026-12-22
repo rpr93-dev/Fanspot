@@ -258,3 +258,40 @@ describe('NFL playoffs', () => {
     expect((await res.json()).error).toBe('NFL_PLAYOFFS_NOT_TRACKED')
   })
 })
+
+describe('two leagues, one matchup and date', () => {
+  const nfl = { lines: [{ lines: [{ player: 'A', stat: 'rushing_yards', line: 50.5 }] }] }
+  const nhl = { lines: [{ lines: [{ player: 'B', stat: 'saves', line: 24.5 }] }] }
+  async function route(games: Record<string, unknown>) {
+    vi.resetModules()
+    const calls: string[][] = []
+    vi.doMock('@/lib/propModel', () => ({
+      MODEL_DIR: '/fake/prop-model', PYTHON: '/fake/venv/python',
+      runModelCli: async (args: string[]) => { calls.push(args); return { stdout: '{"ok": true, "recordedAt": "x"}' } },
+    }))
+    vi.doMock('fs/promises', () => ({ default: {
+      readFile: async () => JSON.stringify({ games }), access: async () => {}, mkdtemp: async () => '/tmp/x', writeFile: async () => {}, rm: async () => {},
+    } }))
+    const mod = await import('@/app/api/prop-ledger/route')
+    const get = async (sport = '') => (await (await mod.GET(new Request(
+      `http://x/api/prop-ledger?team=CAR&opponent=PIT&eventDate=20261227${sport && `&sport=${sport}`}`))).json()).game
+    return { mod, calls, get }
+  }
+
+  it('reads each league its own record, including NHL ones stored under the old key', async () => {
+    const both = await route({ '20261227|CAR|PIT': nfl, '20261227|CAR|PIT|NHL': nhl })
+    expect([await both.get(), await both.get('NFL'), await both.get('NHL')]).toEqual([nfl, nfl, nhl])
+    expect(await (await route({ '20261227|CAR|PIT': nhl })).get('NHL')).toEqual(nhl)
+    expect(await (await route({ '20261227|CAR|PIT': nfl })).get('NHL')).toBeNull()
+  })
+
+  it('passes the sport on for NHL and MLB only, so NFL writes are unchanged', async () => {
+    const { mod, calls } = await route({})
+    for (const sport of ['NHL', 'NFL', undefined]) {
+      await mod.POST(postJson({ action: 'finalize', team: 'CAR', opponent: 'PIT', eventDate: '20261227', sport }))
+    }
+    expect(calls[0].slice(-2)).toEqual(['--sport', 'NHL'])
+    expect(calls[1]).toEqual(['prop-model-ledger.py', 'finalize', '--team', 'CAR', '--opponent', 'PIT', '--event-date', '20261227'])
+    expect(calls[2]).toEqual(calls[1])
+  })
+})

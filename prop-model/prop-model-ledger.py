@@ -53,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--team", required=True)
         sp.add_argument("--opponent", required=True)
         sp.add_argument("--event-date", required=True)
+        sp.add_argument("--sport", default=None, help="NHL or MLB: keeps the game apart from another league's")
         sp.add_argument("--data", default=None,
                         help="JSON file with the record (pre/live/lines only)")
         if name == "pre":
@@ -81,7 +82,7 @@ def main(argv=None) -> int:
             return 2
         try:
             out = record_pre(args.team, args.opponent, args.event_date,
-                             read_record_file(args.data), ledger, once=args.once)
+                             read_record_file(args.data), ledger, once=args.once, sport=args.sport)
         except (SnapshotExists, PlayoffsNotTracked) as e:
             code = "SNAPSHOT_EXISTS" if isinstance(e, SnapshotExists) else "NFL_PLAYOFFS_NOT_TRACKED"
             print(json.dumps({"ok": False, "error": code, "message": str(e)}))
@@ -95,12 +96,12 @@ def main(argv=None) -> int:
             print("error: --data is required for live", file=sys.stderr)
             return 2
         out = record_live(args.team, args.opponent, args.event_date,
-                          read_record_file(args.data), ledger)
+                          read_record_file(args.data), ledger, sport=args.sport)
         print(json.dumps({"ok": True, "recordedAt": out["recordedAt"]}))
         return 0
 
     if args.action == "get":
-        game = load_game(args.team, args.opponent, args.event_date, ledger)
+        game = load_game(args.team, args.opponent, args.event_date, ledger, sport=args.sport)
         print(json.dumps(game, ensure_ascii=False))
         return 0
 
@@ -109,18 +110,18 @@ def main(argv=None) -> int:
             print("error: --data is required for lines", file=sys.stderr)
             return 2
         out = record_lines(args.team, args.opponent, args.event_date,
-                           read_record_file(args.data), ledger)
+                           read_record_file(args.data), ledger, sport=args.sport)
         print(json.dumps({"ok": True, "lines": len(out["lines"]),
                           "recordedAt": out["recordedAt"]}))
         return 0
 
     if args.action == "finalize":
-        out = freeze_final_lines(args.team, args.opponent, args.event_date, ledger)
+        out = freeze_final_lines(args.team, args.opponent, args.event_date, ledger, sport=args.sport)
         print(json.dumps({"ok": True, "finalLines": out}, ensure_ascii=False))
         return 0
 
     if args.action == "grade":
-        game = load_game(args.team, args.opponent, args.event_date, ledger)
+        game = load_game(args.team, args.opponent, args.event_date, ledger, sport=args.sport)
         print(json.dumps(grade_game(game) if game else None, ensure_ascii=False))
         return 0
 
