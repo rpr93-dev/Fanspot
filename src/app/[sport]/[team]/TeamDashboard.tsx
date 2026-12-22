@@ -287,7 +287,7 @@ function WinProbBar({ ourAbbr, ourProb, ourColor, oppAbbr, oppProb, oppColor }: 
   )
 }
 
-export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string }) {
+export function TeamDashboard({ sport, teamId, rankings }: { sport: string; teamId: string; rankings?: React.ReactNode }) {
 
   const [data, setData] = useState<TeamDashboardData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -1250,6 +1250,8 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
                 <FantasyWidget sport={team.sport} teamAbbr={team.abbreviation} teamColor={accent} />
               )}
             </div>
+
+            {rankings}
           </>
         )}
 

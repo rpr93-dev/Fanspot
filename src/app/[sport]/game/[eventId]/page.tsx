@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { normalizeSportKey } from '@/lib/models'
+import { advancedSport } from '@/lib/advanced-stats/enabled'
 import { GameView } from './GameView'
 
 interface GamePageParams {
@@ -21,5 +22,5 @@ export async function generateMetadata({ params }: { params: Promise<GamePagePar
 export default async function GamePage({ params }: { params: Promise<GamePageParams> }) {
   const { sport, eventId } = await params
   if (!normalizeSportKey(sport)) notFound()
-  return <GameView key={`${sport}/${eventId}`} sportParam={sport} eventId={eventId} />
+  return <GameView key={`${sport}/${eventId}`} sportParam={sport} eventId={eventId} rankedSport={advancedSport(sport)} />
 }

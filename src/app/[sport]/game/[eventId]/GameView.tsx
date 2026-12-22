@@ -1,5 +1,7 @@
 'use client'
 import { GamePreviewSections, PreviewHeader, useGamePreview } from '@/components/game/GamePreviewSections'
+import { RankMatchup } from '@/components/advanced-stats/RankMatchup'
+import type { AdvancedSport } from '@/lib/advanced-stats/types'
 import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -65,7 +67,7 @@ function mergeScraperData(a: any, b: any): any {
   return { ...a, ...b, results, totalProps: totalProps || a?.totalProps || b?.totalProps, ...(scrapeTime ? { scrapeTime } : {}) }
 }
 
-export function GameView({ sportParam, eventId }: { sportParam: string; eventId: string }) {
+export function GameView({ sportParam, eventId, rankedSport = null }: { sportParam: string; eventId: string; rankedSport?: AdvancedSport | null }) {
   const sport = normalizeSportKey(sportParam)
   const config = sport ? sportConfig[sport] : undefined
 
@@ -552,6 +554,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                   <PregamePreview
                     game={game}
                     state={pregame}
+                    rankedSport={rankedSport}
                     onOpenProps={() => {
                       tabPickedRef.current = true
                       setTab('model')
@@ -668,7 +671,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
 }
 
 /** Before the start the Overview is the same preview the Tonight desk shows. */
-function PregamePreview({ game, state, onOpenProps }: { game: NormalizedGame; state: ReturnType<typeof useGamePreview>; onOpenProps: () => void }) {
+function PregamePreview({ game, state, rankedSport, onOpenProps }: { game: NormalizedGame; state: ReturnType<typeof useGamePreview>; rankedSport: AdvancedSport | null; onOpenProps: () => void }) {
   const { preview, failed, load } = state
   return (
     <GamePreviewSections
@@ -676,6 +679,7 @@ function PregamePreview({ game, state, onOpenProps }: { game: NormalizedGame; st
       preview={preview}
       failed={failed}
       onRetry={() => void load()}
+      afterMatchup={rankedSport && <RankMatchup sport={rankedSport} away={game.away.abbr} home={game.home.abbr} />}
       footer={
         <section className="fs-panel p-5 sm:p-6 flex flex-wrap items-center justify-between gap-3">
           <p className="text-fs-muted-2 max-w-[60ch]">Player props and our projections against the DraftKings line are on the Odds tab.</p>

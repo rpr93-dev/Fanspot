@@ -85,12 +85,15 @@ export function GamePreviewSections({
   preview,
   failed,
   onRetry,
+  afterMatchup,
   footer,
 }: {
   game: NormalizedGame
   preview: GamePreview | null
   failed: boolean
   onRetry: () => void
+  /** Rendered under the matchup panel. */
+  afterMatchup?: ReactNode
   footer?: ReactNode
 }) {
   const standings = useStandings(g.sport)
@@ -164,6 +167,8 @@ export function GamePreviewSections({
         )}
         {preview?.seriesSummary && <p className="fs-meta mt-3">Season series: {preview.seriesSummary}.</p>}
       </section>
+
+      {afterMatchup}
 
       {failed ? (
         <ErrorState message="Couldn't load the preview for this game." onRetry={onRetry} />
