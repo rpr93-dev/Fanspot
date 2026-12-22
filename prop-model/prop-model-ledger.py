@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from propmodel.ledger import (  # noqa: E402
+    SnapshotExists,
     freeze_final_lines,
     grade_game,
     grade_ledger,
@@ -53,6 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--event-date", required=True)
         sp.add_argument("--data", default=None,
                         help="JSON file with the record (pre/live/lines only)")
+        if name == "pre":
+            sp.add_argument("--once", action="store_true",
+                            help="refuse to replace a stored snapshot unless this one only adds players")
         sp.add_argument("--ledger", default=None,
                         help="override ledger file path (default <prop-model>/ledger/ledger.json)")
     sub.add_parser("list", help="list stored games")
@@ -74,8 +78,12 @@ def main(argv=None) -> int:
         if not args.data:
             print("error: --data is required for pre", file=sys.stderr)
             return 2
-        out = record_pre(args.team, args.opponent, args.event_date,
-                         read_record_file(args.data), ledger)
+        try:
+            out = record_pre(args.team, args.opponent, args.event_date,
+                             read_record_file(args.data), ledger, once=args.once)
+        except SnapshotExists as e:
+            print(json.dumps({"ok": False, "error": "SNAPSHOT_EXISTS", "message": str(e)}))
+            return 0
         print(json.dumps({"ok": True, "rows": len(out["rows"]),
                           "recordedAt": out["recordedAt"]}))
         return 0

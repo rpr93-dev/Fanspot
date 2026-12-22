@@ -48,17 +48,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 import threading
-import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from .ledger import parse_iso, read_ledger, utcnow_iso
+from .ledger import FileLock as _FileLock, StoreCorrupt, durable_write, parse_iso, read_ledger, utcnow_iso
 from .teams import tracker_team_code
 
 LOCK = threading.Lock()
@@ -136,67 +133,20 @@ def tracker_path(base: Optional[Path] = None) -> Path:
 def read_tracker(path: Optional[Path] = None) -> dict:
     path = Path(path) if path else tracker_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("picks"), dict):
-            data.setdefault("byGame", {})
-            data.setdefault("log", [])
-            return data
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
-    return {"version": 1, "picks": {}, "byGame": {}, "log": []}
-
-
-class _FileLock:
-    """Cross-process exclusive lock via an O_EXCL lock file (cron + web server
-    both write the tracker). Stale locks (> 120 s) are broken."""
-
-    def __init__(self, target: Path, timeout: float = 30.0):
-        self.lock = Path(str(target) + ".lock")
-        self.timeout = timeout
-
-    def __enter__(self):
-        self.lock.parent.mkdir(parents=True, exist_ok=True)
-        start = time.time()
-        while True:
-            try:
-                fd = os.open(str(self.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode())
-                os.close(fd)
-                return self
-            except FileExistsError:
-                try:
-                    if time.time() - self.lock.stat().st_mtime > 120:
-                        self.lock.unlink(missing_ok=True)
-                        continue
-                except FileNotFoundError:
-                    continue
-                if time.time() - start > self.timeout:
-                    raise TimeoutError(f"tracker lock busy: {self.lock}")
-                time.sleep(0.05)
-
-    def __exit__(self, *exc):
-        try:
-            self.lock.unlink(missing_ok=True)
-        except OSError:
-            pass
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"version": 1, "picks": {}, "byGame": {}, "log": []}
+    except ValueError as e:
+        raise StoreCorrupt(f"{path} is not valid JSON ({e}); restore it from a backup") from e
+    if not isinstance(data, dict) or not isinstance(data.get("picks"), dict):
+        raise StoreCorrupt(f"{path} has no 'picks' object; restore it from a backup")
+    data.setdefault("byGame", {})
+    data.setdefault("log", [])
+    return data
 
 
 def write_tracker(data: dict, path: Optional[Path] = None) -> Path:
-    path = Path(path) if path else tracker_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tracker-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    return path
+    return durable_write(Path(path) if path else tracker_path(), json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
 def _log(data: dict, event: str, **kw) -> None:

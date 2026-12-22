@@ -45,14 +45,27 @@ function keyOf(team: string, opponent: string, eventDate: string): string | null
   return `${d}|${t}|${o}`
 }
 
-async function readLedger(): Promise<{ version: number; games: Record<string, any> }> {
+/** Null when the file is damaged: that must never read as "no games recorded". */
+async function readLedger(): Promise<{ version: number; games: Record<string, any> } | null> {
   try {
-    const raw = await fs.readFile(LEDGER_PATH, 'utf-8')
-    const data = JSON.parse(raw)
-    if (data && typeof data === 'object' && data.games && typeof data.games === 'object') return data
-  } catch {}
-  return { version: 1, games: {} }
+    const data = JSON.parse(await fs.readFile(LEDGER_PATH, 'utf-8'))
+    if (data?.games && typeof data.games === 'object') return data
+    console.error('[prop-ledger] ledger.json has no games object')
+  } catch (err: any) {
+    if (err?.code === 'ENOENT') return { version: 1, games: {} }
+    console.error('[prop-ledger] ledger.json is unreadable:', err?.message)
+  }
+  return null
 }
+
+const ledgerUnreadable = () =>
+  NextResponse.json({ error: 'LEDGER_UNREADABLE', message: 'The prop ledger could not be read' }, { status: 500 })
+
+const snapshotExists = () =>
+  NextResponse.json(
+    { error: 'SNAPSHOT_EXISTS', message: 'A pre-game snapshot already exists for this game' },
+    { status: 409 },
+  )
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -65,6 +78,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'team, opponent (1-4 letters) and eventDate (YYYYMMDD) required' }, { status: 400 })
   }
   const ledger = await readLedger()
+  if (!ledger) return ledgerUnreadable()
   const game = ledger.games[key] ?? null
   return NextResponse.json({ game, grade: game ? gradeGame(game) : null })
 }
@@ -160,6 +174,7 @@ export async function POST(request: Request) {
   // overwrite the frozen pre-game projection the live comparison relies on.
   if (action === 'pre') {
     const existing = await readLedger()
+    if (!existing) return ledgerUnreadable()
     const prev = existing.games[key]?.pre
     if (prev) {
       // Write-once, with one exception: a partial snapshot — one locked while
@@ -175,12 +190,7 @@ export async function POST(request: Request) {
       )
       const grows = newPlayers.size > prevPlayers.size
         && [...prevPlayers].every((p) => newPlayers.has(p))
-      if (!grows) {
-        return NextResponse.json(
-          { error: 'SNAPSHOT_EXISTS', message: 'A pre-game snapshot already exists for this game' },
-          { status: 409 },
-        )
-      }
+      if (!grows) return snapshotExists()
       console.warn(`[prop-ledger] repairing partial pre snapshot ${key}: ${prevPlayers.size} -> ${newPlayers.size} players`)
     }
   }
@@ -204,6 +214,8 @@ export async function POST(request: Request) {
       '--opponent', opponent,
       '--event-date', date,
     ]
+    // The check above can race another writer; --once repeats it under the lock.
+    if (action === 'pre') cliArgs.push('--once')
     // finalize takes no record body; everything else ships its record via file.
     if (action !== 'finalize') {
       await fs.writeFile(dataPath, JSON.stringify(body.record ?? {}))
@@ -211,6 +223,7 @@ export async function POST(request: Request) {
     }
     const { stdout } = await runModelCli(cliArgs)
     const result = JSON.parse(stdout)
+    if (result?.error === 'SNAPSHOT_EXISTS') return snapshotExists()
     if (action === 'finalize') {
       // { ok: true, finalLines } — no recordedAt on a freeze.
       if (!result?.ok) throw new Error('ledger CLI rejected the finalize')

@@ -106,7 +106,8 @@ def test_missing_game_and_corrupt_file(path, tmp_path):
     assert ledger.load_game("NE", "NYJ", "20260909", path) is None
     bad = tmp_path / "bad.json"
     bad.write_text("{nope")
-    assert ledger.load_game("NE", "NYJ", "20260909", bad) is None
+    with pytest.raises(ledger.StoreCorrupt):  # not "no such game": the next write would erase it
+        ledger.load_game("NE", "NYJ", "20260909", bad)
     assert ledger.list_games(path) == []
 
 

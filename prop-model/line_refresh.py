@@ -25,6 +25,7 @@ Usage: .venv/bin/python line_refresh.py [--hours 168] [--base http://localhost:3
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -474,7 +475,9 @@ def main(argv=None, now=None) -> int:
 
     # Once a day: drop ledger line snapshots nothing reads any more (settled
     # games > 3 days old keep only their closing + priced captures).
-    if now.hour == 9:
+    # Off unless LEDGER_COMPACT=1: it has never completed a run, so the first one
+    # deletes months of captures. Do that one by hand, after a backup.
+    if now.hour == 9 and os.environ.get("LEDGER_COMPACT") == "1":
         import subprocess
         from pathlib import Path
         here = Path(__file__).resolve().parent
