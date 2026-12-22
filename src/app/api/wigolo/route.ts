@@ -39,7 +39,7 @@ function getSourceName(item: any): string {
 
 function cleanTitle(rawTitle: string | undefined, source: string): string {
   if (!rawTitle) return ''
-  let title = rawTitle.replace(/^[^:]+:\s*/, '').trim()
+  let title = rawTitle.trim()
   if (source && source !== 'Web') {
     const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     title = title.replace(new RegExp(`\\s*[-–—]\\s*${escaped}\\.?$`), '')
@@ -55,7 +55,8 @@ async function fetchGoogleNews(query: string): Promise<WigoloArticle[]> {
     const xml = await res.text()
     const data = parser.parse(xml)
     const items = data?.rss?.channel?.item ?? []
-    return (Array.isArray(items) ? items : []).slice(0, 8).map((item: any) => {
+    // A feed with one story parses to an object, not an array.
+    return [items].flat().slice(0, 8).map((item: any) => {
       const source = getSourceName(item)
       const title = cleanTitle(item.title, source)
       const snippet = extractSnippet(item)
@@ -107,7 +108,9 @@ function isPrivateIp(ip: string): boolean {
   if (v4) {
     const [, a, b] = v4.map(Number)
     return (
-      a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0
+      a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0 ||
+      (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT, which Tailscale uses
+      (a === 198 && (b === 18 || b === 19)) || a >= 224
     )
   }
   const low = ip.toLowerCase()
@@ -116,8 +119,8 @@ function isPrivateIp(ip: string): boolean {
 
 /**
  * Article URLs come from Google News RSS, which anyone can poison — never
- * fetch a URL that resolves to loopback / link-local / private space, or a
- * redirect could turn this route into an SSRF probe of the internal network.
+ * fetch a URL that resolves to loopback / link-local / private space, and check
+ * every redirect too, or one could turn this route into an SSRF probe of the internal network.
  */
 async function isSafeArticleUrl(raw: string): Promise<boolean> {
   let parsed: URL
@@ -127,29 +130,52 @@ async function isSafeArticleUrl(raw: string): Promise<boolean> {
     return false
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
-  const host = parsed.hostname.toLowerCase()
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '') // [::1] -> ::1
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal')) return false
   if (isPrivateIp(host)) return false
   try {
-    const records = await lookup(host)
-    const addrs = Array.isArray(records) ? records : [records]
-    if (addrs.some((r: any) => isPrivateIp(typeof r === 'string' ? r : r.address))) return false
+    const records = await lookup(host, { all: true })
+    if (records.some((r) => isPrivateIp(r.address))) return false
   } catch {
     return false
   }
   return true
 }
 
+const MAX_REDIRECTS = 5
+
+/**
+ * fetch() that checks every hop, not just the first URL. Null when a hop is
+ * unsafe or there are too many.
+ * shortcut: the name is resolved again by fetch, so a DNS answer that changes in
+ * between gets through; pin the checked address if these links ever stop coming
+ * from Google News.
+ */
+async function fetchArticle(raw: string): Promise<Response | null> {
+  const signal = AbortSignal.timeout(8000)
+  let url = raw
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!(await isSafeArticleUrl(url))) return null
+    const res = await fetch(url, {
+      signal,
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Fanspot/1.0)' },
+    })
+    const next = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null
+    if (!next) return res
+    await res.body?.cancel()
+    url = new URL(next, url).href
+  }
+  return null
+}
+
 async function enrichWithContent(articles: WigoloArticle[], maxContent: number): Promise<WigoloArticle[]> {
   const enriched = await Promise.all(
     articles.slice(0, maxContent).map(async (a) => {
-      if (a.url && a.url !== '#' && (await isSafeArticleUrl(a.url))) {
+      if (a.url && a.url !== '#') {
         try {
-          const res = await fetch(a.url, {
-            signal: AbortSignal.timeout(8000),
-            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Fanspot/1.0)' },
-          })
-          if (!res.ok) return a
+          const res = await fetchArticle(a.url)
+          if (!res?.ok) return a
           const contentType = res.headers.get('content-type') ?? ''
           if (!contentType.toLowerCase().includes('text/html')) return a
           const html = await readCapped(res)
