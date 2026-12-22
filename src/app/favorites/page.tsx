@@ -80,7 +80,7 @@ export default function FavoritesPage() {
         {favorites.length === 0 ? (
           <EmptyState
             title="No favorites yet."
-            hint="Save teams (and soon players) to prioritize them across scores, news, and home."
+            hint="Save teams and players to prioritize them across scores, news, and home."
           />
         ) : (
           <div className="space-y-6">

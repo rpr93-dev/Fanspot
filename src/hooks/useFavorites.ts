@@ -9,6 +9,9 @@ import {
   type Favorite,
 } from '@/lib/favorites'
 
+/** `storage` events only reach other tabs; this one tells the rest of this page. */
+const CHANGED = 'fanspot:favorites-changed'
+
 /**
  * Favorites state synced with localStorage.
  *
@@ -30,17 +33,20 @@ export function useFavorites() {
     const onStorage = (e: StorageEvent) => {
       if (e.key == null || e.key.endsWith(':favorites:v1')) setFavorites(loadFavorites())
     }
+    const onChanged = (e: Event) => setFavorites((e as CustomEvent<Favorite[]>).detail)
     window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
+    window.addEventListener(CHANGED, onChanged)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener(CHANGED, onChanged)
+    }
   }, [])
 
   const toggle = useCallback((candidate: Favorite) => {
-    setFavorites((prev) => {
-      const next = toggleFavorite(prev, candidate)
-      saveFavorites(next)
-      return next
-    })
-  }, [])
+    const next = toggleFavorite(favorites, candidate)
+    saveFavorites(next)
+    window.dispatchEvent(new CustomEvent(CHANGED, { detail: next }))
+  }, [favorites])
 
   return { favorites, toggle, hydrated, favoriteAbbrs: favoriteTeamAbbrs(favorites) }
 }
