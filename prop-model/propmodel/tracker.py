@@ -39,8 +39,9 @@ ledger (ESPN box score, DNP-as-null) and — when available — the nflverse
 weekly frame as the official/corrected source. Missing statistics are never
 read as zero: no box-score line => ``awaiting_verification``. Canceled games
 => ``void``; postponed => ``awaiting_verification``. A later official value
-that differs re-settles the pick and appends a ``corrections`` entry; profit
-is always recomputed from status + recorded odds, never accumulated.
+that differs re-settles the pick and appends a ``corrections`` entry; a source
+that goes missing or ambiguous never un-settles one. Profit is always
+recomputed from status + recorded odds, never accumulated.
 """
 
 from __future__ import annotations
@@ -70,6 +71,7 @@ STATUS_LOST = "lost"
 STATUS_PUSH = "push"
 STATUS_VOID = "void"
 STATUS_AWAITING = "awaiting_verification"
+SETTLED_STATUSES = (STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID)
 STATUSES = (STATUS_PENDING, STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID, STATUS_AWAITING)
 
 # Markets the tracker can settle from the recorded box score. The model's
@@ -672,6 +674,12 @@ def settle_pick(pick: dict, game: Optional[dict], now: datetime,
                     "player listed but the stat is missing from the box score")
         elif kickoff is not None and now > kickoff + timedelta(hours=36):
             new_status, note = STATUS_AWAITING, "no final box score recorded 36h after kickoff"
+        if pick.get("status") in SETTLED_STATUSES:
+            # A source that is missing or ambiguous today says nothing about a
+            # settled pick: only a new value from an equal or better source does.
+            was_official = (pick.get("settlement") or {}).get("source") == "nflverse"
+            if new_status not in SETTLED_STATUSES or (was_official and official is None):
+                return False
     if pick.get("actual") is not None and actual is not None and float(pick["actual"]) != float(actual):
         pick.setdefault("corrections", []).append({
             "at": now.isoformat(timespec="seconds"), "from": pick["actual"], "to": actual,
@@ -680,7 +688,7 @@ def settle_pick(pick: dict, game: Optional[dict], now: datetime,
     pick["status"] = new_status
     pick["actual"] = actual if actual is not None else (pick.get("actual") if new_status == STATUS_PENDING else None)
     pick["settlement"] = {"source": source, "note": note} if (source or note) else None
-    if new_status in (STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID):
+    if new_status in SETTLED_STATUSES:
         pick["settledAt"] = pick.get("settledAt") or now.isoformat(timespec="seconds")
     else:
         pick["settledAt"] = None
@@ -738,17 +746,21 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
         tset = {str(t).upper() for t in teams}
         team_col = "recent_team" if "recent_team" in w.columns else "team"
         w = w[w[team_col].astype(str).str.upper().isin(tset)]
-        out: dict = {}
-        names: dict = {}
-        for _, r in w.iterrows():
+        # Several cache files can hold the same season (the file name depends on
+        # the season list), so the same player-week may repeat. Repeats that
+        # agree are one player; two players with one name, or files that
+        # disagree on a value, are ambiguous and dropped, never guessed.
+        values: dict = {}
+        ids: dict = {}
+        for idx, r in w.iterrows():
             nm = norm_name(r.get("player_display_name") or r.get("player_name"))
-            names[nm] = names.get(nm, 0) + 1
+            pid = r.get("player_id")
+            ids.setdefault(nm, set()).add(idx if pid is None or pd.isna(pid) else str(pid))
             for stat in TRACKED_STATS:
                 v = _num(r.get(stat))
                 if v is not None:
-                    out[(nm, stat)] = v
-        # Ambiguous names in one game are dropped, never guessed.
-        result = {k2: v for k2, v in out.items() if names.get(k2[0]) == 1}
+                    values.setdefault((nm, stat), set()).add(v)
+        result = {k2: next(iter(v)) for k2, v in values.items() if len(v) == 1 and len(ids[k2[0]]) == 1}
         result["__participants__"] = snap_participants(cache_dir, k, tset)
         return result
     except Exception:  # noqa: BLE001 — official source is optional

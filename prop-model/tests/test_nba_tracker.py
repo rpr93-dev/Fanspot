@@ -1,4 +1,5 @@
 """NBA simulated tracker: lock from banked DK captures, settle from the box score."""
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
@@ -177,3 +178,15 @@ def test_late_starter_lock_needs_lineups_window_fresh_prices_and_a_model_bench_p
     assert N.lock_late(data, KEY, game, frame, starters, now=now)["existing"] == 1
     N.settle_game(data, KEY, frame, now=KICK + timedelta(hours=6))
     assert next(iter(data["picks"].values()))["status"] == "won"   # 2 threes > 1.5
+
+
+def test_a_settled_pick_is_not_unsettled_by_an_incomplete_box_score():
+    data = {"games": {}, "picks": {}, "byGame": {}, "log": []}
+    frame = _frame()
+    N.lock_game(data, KEY, _game(), frame, origin="backfill", now=KICK + timedelta(days=1))
+    N.settle_game(data, KEY, frame, now=KICK + timedelta(hours=6))
+    before = json.loads(json.dumps(data["picks"]))
+    assert {p["status"] for p in before.values()} <= {"won", "lost", "push"}
+    gone = frame[~((frame.game_id == "gT") & (frame.player_id == "NYK0"))]
+    N.settle_game(data, KEY, gone, now=KICK + timedelta(hours=9))
+    assert data["picks"] == before

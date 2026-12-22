@@ -50,7 +50,7 @@ from typing import Iterable, Optional
 
 from ..ledger import parse_iso, read_ledger, utcnow_iso
 from ..tracker import (
-    DEFAULT_STAKE, STATUS_AWAITING, STATUS_LOST, STATUS_PENDING, STATUS_PUSH, STATUS_VOID,
+    DEFAULT_STAKE, SETTLED_STATUSES, STATUS_AWAITING, STATUS_LOST, STATUS_PENDING, STATUS_PUSH, STATUS_VOID,
     STATUS_WON, _FileLock, _is_dk, _num, norm_name, outcome,
 )
 from ..v6.odds import american_payout, devig
@@ -797,6 +797,8 @@ def settle_pick(pick: dict, box, kickoff: Optional[datetime], now: datetime,
                 status = outcome(pick["side"], float(pick["line"]), val)  # routine: no metadata stored
     elif kickoff is not None and now > kickoff + timedelta(hours=48):
         status, st = STATUS_AWAITING, {"note": "no final box score 48h after tip-off"}
+    if pick.get("status") in SETTLED_STATUSES and status not in SETTLED_STATUSES and gs != "postponed":
+        return False  # an incomplete source never un-settles a pick (same rule as the NFL tracker)
     pick["status"] = status
     if actual is None:
         pick.pop("actual", None)
