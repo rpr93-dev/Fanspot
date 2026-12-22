@@ -11,7 +11,7 @@ import { version } from '../../package.json'
 
 export const metadata: Metadata = {
   title: 'Today in Sports - Fanspot',
-  description: 'Live scores, news, and fantasy edges across the NFL, NBA, NHL, MLB, and Formula 1.',
+  description: 'Live scores, news and fantasy tools across the NFL, NBA, NHL, MLB, and Formula 1.',
 }
 
 const leagues = [

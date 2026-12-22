@@ -9,6 +9,7 @@ import {
   normalizePlayerName,
   pickConfidencePct,
 } from '@/lib/propEdge'
+import { SimulationTag } from '@/components/BettingNote'
 import { PropTableLegend } from '@/components/PropTableLegend'
 import type { Scorecard } from '@/lib/propGrades'
 
@@ -96,12 +97,13 @@ export function PlayerProjections({
         Season per-game averages from ESPN
         {matchup ? ', scaled by the Vegas implied team total' : ''}. Injured-out players are skipped.
         {hasBookLines
-          ? ` Book lines: ${bookmaker ?? 'sportsbook'}. Edge uses a simple normal approximation.`
+          ? ` Book lines: ${bookmaker ?? 'sportsbook'}. Pick percentages use a simple normal approximation.`
           : ' Book lines appear here when an Odds API key is configured.'}
       </p>
 
       {scorecard ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: `${teamColor}0c`, border: `1px solid ${teamColor}1c` }}>
+          <SimulationTag />
           <span className="text-fs-text font-semibold" title="Frozen pre-game picks beating the closing line">
             Picks {scorecard.hits}/{scorecard.picks}
             {scorecard.picks > 0 ? ` (${Math.round((scorecard.hits / scorecard.picks) * 100)}%)` : ''}

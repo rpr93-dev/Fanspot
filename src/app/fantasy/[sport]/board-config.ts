@@ -1,3 +1,5 @@
+import { nflSeasonUnderway } from '@/lib/season-types'
+
 /**
  * Per-sport UI options for the fantasy boards (Steals + Auction). The NFL boards rank
  * within position under PPR-style scoring; the NBA boards rank one league-wide pool
@@ -57,3 +59,11 @@ export function boardConfigFor(sport: string): SportBoardConfig {
 export function formatBoardValue(v: number, unit: 'pts' | 'z' | undefined): string {
   return unit === 'z' ? v.toFixed(1) : String(Math.round(v))
 }
+
+/** What an NFL projection covers right now: ESPN's season figure shrinks to the games left. */
+export function projectionSpan(sport: string): string {
+  return sport === 'nfl' && nflSeasonUnderway() ? 'rest of season' : 'this season'
+}
+
+export const EMPTY_BOARD =
+  'No players match. The board is also empty when ESPN has no projections for the season: before it publishes them, and once the last week is over.'

@@ -435,7 +435,7 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
               <div className="fs-panel p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="fs-title text-base">Fantasy & Props</h2>
-                  <p className="fs-meta mt-1">Projections, draft prep, and model edges</p>
+                  <p className="fs-meta mt-1">NFL projections and draft tools</p>
                 </div>
                 <Link href="/fantasy/nfl" className="fs-btn shrink-0">Open Fantasy →</Link>
               </div>

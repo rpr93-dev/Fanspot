@@ -1,5 +1,7 @@
 'use client'
 
+import { useParams } from 'next/navigation'
+import { projectionSpan } from './board-config'
 import styles from './steals.module.css'
 
 export interface PlayerNews {
@@ -57,6 +59,7 @@ export function DetailPanel({
   /** Set where the caller already shows this figure rescaled, to avoid two prices. */
   hideAuctionStat?: boolean
 }) {
+  const span = projectionSpan(String(useParams().sport ?? 'nfl'))
   if (state.status === 'loading') {
     return <div className={styles.detail}><p className={styles.detailNote}>Loading player info…</p></div>
   }
@@ -89,7 +92,7 @@ export function DetailPanel({
 
       {d.projection && (
         <p className={styles.detailLine}>
-          Projected <b>{d.projection.points} FP</b>
+          Projected {span}: <b>{d.projection.points} FP</b>
           {d.projection.line ? ` — ${d.projection.line}` : ''}
           {d.lastSeason ? ` · ${d.lastSeason.points} FP in ${d.lastSeason.year ?? 'the last completed season'}` : ''}
         </p>

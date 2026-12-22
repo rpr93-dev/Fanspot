@@ -15,6 +15,7 @@ const REASON_LABEL: Record<string, string> = {
   below_ev_threshold: 'Expected value below the playable threshold',
   missing_recorded_odds: 'Prediction existed but no DraftKings odds were recorded before kickoff',
 }
+import { SimulationTag } from '@/components/BettingNote'
 import { formatPrice } from '@/lib/propEdge'
 import { INTEGRITY_LABELS, integrityLabel } from '@/lib/trackerDiagnostics'
 import { TrackerDiagnosticsPanel } from '@/components/TrackerDiagnosticsPanel'
@@ -216,7 +217,7 @@ export function PropTracker({ sport = 'nfl', version: displayedVersion, teamColo
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2">
           <p id="prop-tracker-h" className="fs-eyebrow" style={{ '--tint': teamColor } as React.CSSProperties}>Simulated performance</p>
-          <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-fs-gold/15 text-fs-gold" title="Hypothetical results only. No real bets are placed.">Simulation · not real bets</span>
+          <SimulationTag />
         </div>
         <div className="flex items-center gap-3">
           <Chips label="Model version" value={version} onChange={setVersion} options={cfg.versions.map((o) => ({ v: o.v, label: o.label }))} />

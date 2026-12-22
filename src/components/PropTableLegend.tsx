@@ -36,12 +36,12 @@ export function PropTableLegend({
     {
       term: 'Pick %',
       meaning:
-        'Which side the model leans and how strongly. OVER 62% means the model gives the over about a 62% chance — a coin flip reads ~50%.',
+        'Which side the model leans and how strongly. OVER 62% means the model gives the over about a 62% chance; a coin flip reads 50%. This is the model\'s own estimate. In testing it was less accurate than DraftKings lines for the NFL and about level for the NBA.',
     },
     {
-      term: 'Conf',
+      term: 'Data',
       meaning:
-        'How much to trust the projection: sample size, matchup data quality, and lineup certainty. High beats medium beats low.',
+        'Data quality: how many games and how much matchup and lineup information the projection has behind it. It is not the chance that the pick wins. A dash means the model gives no rating.',
     },
     {
       term: 'Live / Final',
@@ -51,7 +51,7 @@ export function PropTableLegend({
     {
       term: 'Picks 3/5',
       meaning:
-        'Frozen pre-game picks beating the frozen closing line — the model is graded on the last lines before the game, never moved afterward.',
+        'Simulated, no real bets: frozen pre-game picks beating the frozen closing line — the model is graded on the last lines before the game, never moved afterward.',
     },
     ...(extra ?? []),
   ]

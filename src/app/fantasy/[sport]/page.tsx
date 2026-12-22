@@ -6,11 +6,12 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { hasFantasyDraftRoom, isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { nflSeasonUnderway, nflSeasonYear } from '@/lib/season-types'
 import { resolveTeamTheme, themeVars } from '@/lib/fantasy/team-theme'
 import AuctionBoard from './AuctionBoard'
 import MockDraftRoom from './MockDraftRoom'
 import { DetailPanel, type DetailState, type PlayerDetail } from './PlayerDetailPanel'
-import { boardConfigFor, formatBoardValue } from './board-config'
+import { boardConfigFor, EMPTY_BOARD, formatBoardValue, projectionSpan } from './board-config'
 import styles from './steals.module.css'
 
 type InjuryTier = 'healthy' | 'probable' | 'questionable' | 'doubtful' | 'out' | 'severe'
@@ -197,7 +198,7 @@ function Row({
               data-tip={
                 z
                   ? `Projected 9-category value ${formatBoardValue(row.projectedPoints, 'z')} — sum of per-game z-scores, scaled by games played`
-                  : `Projected ${row.projectedPoints} fantasy points this season`
+                  : `Projected ${row.projectedPoints} fantasy points, ${projectionSpan(boardSport)}`
               }
               tabIndex={0}
             >
@@ -474,6 +475,13 @@ export default function FantasySportPage() {
           )}
         </p>
 
+        {sport === 'nfl' && nflSeasonUnderway() && (
+          <p className={styles.notice} style={{ marginBottom: 14 }}>
+            The {nflSeasonYear()} NFL season is under way. These tools are for drafts, not weekly lineups: projected
+            points cover only the games left, while value gaps are still measured in full-season points.
+          </p>
+        )}
+
         {theme && teamFilter && (
           <p className={styles.teamBanner}>
             Viewing {theme.name}
@@ -600,7 +608,7 @@ export default function FantasySportPage() {
         )}
 
         {!loading && !error && rows.length === 0 && !missingTarget && (
-          <p className={styles.empty}>No players match.</p>
+          <p className={styles.empty}>{EMPTY_BOARD}</p>
         )}
 
         {!loading && !error && rows.map((row, i) => (
@@ -648,7 +656,7 @@ export default function FantasySportPage() {
                 <b>{cfg.overall && scoring === 'category' ? 'Value' : 'Proj'}</b> —{' '}
                 {cfg.overall && scoring === 'category'
                   ? 'sum of per-game 9-cat z-scores × games/82 (TO counts against).'
-                  : 'projected season fantasy points.'}
+                  : `projected fantasy points, ${projectionSpan(sport)}.`}
               </li>
               <li>
                 <b>Gap</b> — {cfg.overall && scoring === 'category' ? 'z' : 'points'} of value between the projected slot and the ADP slot.

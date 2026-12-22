@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { eventDateToAsOf, extractLiveStats, quartersPlayed, isGameComplete, namesMatch, periodLabel } from '@/lib/propLedger'
 import { closingLineMap, scorePicks, statLabel } from '@/lib/propGrades'
 import { isOutTier, parseRosterInjuries, teamQbs } from '@/lib/injury'
+import { SimulationTag } from '@/components/BettingNote'
 import { nflSeasonUnderway } from '@/lib/season-types'
 import { computeOverUnderEdge, EDGE_STYLES, formatPrice, normalizePlayerName, pickConfidencePct } from '@/lib/propEdge'
 import { PlayerProjections, type BookPlayer, type ProjectionRow } from '@/components/PlayerProjections'
@@ -64,9 +65,9 @@ interface StarterPlayer {
   playerId: number
   name: string
   projectedPoints: number
-  statLine?: string
   /** Projection for this game's week, when the week is known. */
   weekPoints?: number
+  statLine?: string
   injuryTier: string
   injuryDetail?: string
   outlook?: string
@@ -166,8 +167,8 @@ export default function NextGamePanel({
   eventId,
   eventDate,
   eventDateIso,
-  teamColor,
   week,
+  teamColor,
   teamName,
   opponentName,
   odds,
@@ -197,9 +198,9 @@ export default function NextGamePanel({
    * label below must print the same local date the game header does.
    */
   eventDateIso?: string
-  teamColor: string
   /** NFL regular-season week, so fantasy points can be for this game. */
   week?: number | null
+  teamColor: string
   teamName: string
   opponentName: string
   odds: any
@@ -1384,7 +1385,7 @@ export default function NextGamePanel({
     conf === 'high' ? 'text-fs-turf bg-fs-turf/15' : conf === 'medium' ? 'text-fs-gold bg-fs-gold/15' : 'text-fs-red bg-fs-red/15'
 
   // Pick for every modeled row with a real book line (shared by the table,
-  // the "best edges" strip and the final scorecard). A manual line override
+  // the top-picks strip and the final scorecard). A manual line override
   // wins over the scraped default when the user typed one.
   const manualLineKey = (name: string, stat: string): string => `${name}|${stat}`
   const manualLineFor = (name: string, stat: string): number | null => {
@@ -1712,7 +1713,7 @@ export default function NextGamePanel({
           <PropTableLegend
             teamColor={teamColor}
             extra={[
-              { term: 'Range', meaning: 'The likely range under the projection (25th–75th percentile). Narrow means the model is sure; wide means boom-or-bust.' },
+              { term: 'Range', meaning: 'The likely range under the projection (25th–75th percentile). Narrow means the likely results sit close together; wide means they vary a lot.' },
               { term: 'role ±x%', meaning: 'How much the projection was adjusted for a recent role change (more targets, new starter). Shown when the last few games look different.' },
             ]}
           />
@@ -1735,7 +1736,7 @@ export default function NextGamePanel({
           </p>
 
           {phase === 'pre' && bestEdges.length > 0 && !modelLoading ? (
-            <div className="flex flex-wrap gap-2 mb-3" aria-label="Best edges">
+            <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Top-ranked model picks">
               {bestEdges.map(({ r, p }) => {
                 const st = EDGE_STYLES[p.edge.pick]
                 return (
@@ -1751,6 +1752,7 @@ export default function NextGamePanel({
 
           {scorecard ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: `${teamColor}0c`, border: `1px solid ${teamColor}1c` }}>
+              <SimulationTag />
               <span className="text-fs-text font-semibold">
                 Picks {scorecard.hits}/{scorecard.picks}
                 {scorecard.picks > 0 ? ` (${Math.round((scorecard.hits / scorecard.picks) * 100)}%)` : ''}
@@ -1844,7 +1846,7 @@ export default function NextGamePanel({
                     {showLive ? (
                       <th scope="col" className="text-right px-2 py-1.5 font-medium">{gameFinal ? 'Final' : 'Live'}</th>
                     ) : null}
-                    <th scope="col" className="text-right px-2.5 py-1.5 font-medium">Conf</th>
+                    <th scope="col" className="text-right px-2.5 py-1.5 font-medium" title="How much data is behind the projection, not the chance the pick wins">Data</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2025,7 +2027,8 @@ export default function NextGamePanel({
                             </td>
                           ) : null}
                           <td className="px-2.5 py-1.5 text-right whitespace-nowrap">
-                            <span
+                            {/* V6 rows carry no data rating; their `confidence` only restates the pick. */}
+                            {r.v6 ? <span className="text-fs-muted-2">—</span> : <span
                               className={`text-[11px] font-bold px-2 py-0.5 rounded ${confStyle(r.confidence)}`}
                               title={[
                                 r.reliability != null ? `reliability ${r.reliability}/100` : null,
@@ -2035,7 +2038,7 @@ export default function NextGamePanel({
                               ].filter(Boolean).join(' · ')}
                             >
                               {r.confidence.toUpperCase()}
-                            </span>
+                            </span>}
                             {Array.isArray(r.warnings) && r.warnings.length > 0 ? (
                               <span className="ml-1 text-fs-gold" title={r.warnings.join('; ')}>⚠</span>
                             ) : null}

@@ -5,7 +5,7 @@ import { apiFetch } from '@/lib/api-base'
 
 import { useCallback, useEffect, useState } from 'react'
 import { DetailPanel, type DetailState, type PlayerDetail } from './PlayerDetailPanel'
-import { boardConfigFor, formatBoardValue } from './board-config'
+import { boardConfigFor, EMPTY_BOARD, formatBoardValue, projectionSpan } from './board-config'
 import styles from './steals.module.css'
 
 interface AuctionRow {
@@ -67,7 +67,9 @@ function Row({
 }) {
   const boardSport = String(useParams().sport ?? 'nfl')
   const z = row.valueUnit === 'z'
-  const proj = `${formatBoardValue(row.projectedPoints, row.valueUnit)} ${z ? 'z value' : 'proj'}`
+  // Short on purpose: the line is clipped on phones.
+  const unit = z ? 'z value' : projectionSpan(boardSport) === 'rest of season' ? 'pts left' : 'proj'
+  const proj = `${formatBoardValue(row.projectedPoints, row.valueUnit)} ${unit}`
   // NBA eligibility is a filter on one league-wide pool, so replacement is league-wide too.
   const replacementWho = row.eligible ? 'player the league rosters' : `startable ${row.pos}`
   return (
@@ -335,7 +337,7 @@ export default function AuctionBoard({ sport, teamFilter }: { sport: string; tea
         </div>
       )}
 
-      {!loading && !error && rows.length === 0 && <p className={styles.empty}>No players match.</p>}
+      {!loading && !error && rows.length === 0 && <p className={styles.empty}>{EMPTY_BOARD}</p>}
 
       {!loading && !error && rows.length > 0 && (
         <div className={styles.auctionTable}>
@@ -343,7 +345,7 @@ export default function AuctionBoard({ sport, teamFilter }: { sport: string; tea
             <span>Player</span>
             <span>Worth</span>
             <span>Going for</span>
-            <span>Edge</span>
+            <span>Difference</span>
           </div>
           {rows.map((r) => (
             <Row

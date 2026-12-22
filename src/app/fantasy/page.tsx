@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { SectionHeader } from '@/components/feedback'
 import { hasFantasyDraftRoom, isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { nflSeasonUnderway } from '@/lib/season-types'
 import { sportTheme } from '@/lib/sportTheme'
 import { boardConfigFor } from './[sport]/board-config'
 
@@ -37,6 +38,9 @@ function Check({ on, label }: { on: boolean; label: string }) {
     </span>
   )
 }
+
+// Rebuilt hourly so the season note below follows the calendar, not the last deploy.
+export const revalidate = 3600
 
 export default function FantasyPage() {
   return (
@@ -90,7 +94,7 @@ export default function FantasyPage() {
                         {live ? 'Live' : 'Coming soon'}
                       </span>
                     </div>
-                    <p className="text-sm text-fs-muted mt-2 leading-relaxed">{SPORT_BLURBS[slug]}</p>
+                    <p className="text-sm text-fs-muted mt-2 leading-relaxed">{SPORT_BLURBS[slug]}{slug === 'nfl' && nflSeasonUnderway() ? ' The season is under way, so these are for late or practice drafts.' : ''}</p>
                     <dl className="fs-meta mt-3 space-y-1.5">
                       <div className="flex gap-2">
                         <dt className="shrink-0 w-14">Scoring</dt>
