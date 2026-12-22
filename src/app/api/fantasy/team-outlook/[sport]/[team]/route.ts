@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SUPPORTED_SPORTS, isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { nflSeasonYear } from '@/lib/season-types'
 import { buildUnifiedDatabase, unifiedToFantasyPlayerEnriched } from '@/lib/fantasy/unified-db'
 import { buildPlayerOutlook, formatProjStats } from '@/lib/fantasy/steal-engine'
 import { pickTeamStarters } from '@/lib/fantasy/team-starters'
@@ -37,7 +38,7 @@ export async function GET(
     if (lowerSport === 'nba') return await nbaTeamOutlook(req, teamAbbr)
 
     const seasonParam = req.nextUrl.searchParams.get('season')
-    const season = seasonParam ? parseInt(seasonParam, 10) : new Date().getFullYear()
+    const season = seasonParam ? parseInt(seasonParam, 10) : nflSeasonYear()
     if (isNaN(season)) {
       return NextResponse.json({ error: 'invalid-season' }, { status: 400 })
     }

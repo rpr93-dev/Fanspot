@@ -11,6 +11,7 @@ import { enrichInjuries, mapInjuryStatus, type InjuryEnrichmentResult } from './
 import { enrichVegas, type VegasEnrichmentResult } from './enrichers/vegas-enricher'
 import { PRO_TEAM_MAPPER } from '../fantasy-types'
 import type { AdpSource } from '../fantasy-types'
+import { nflSeasonYear } from '../season-types'
 import { validateUnifiedDatabase, type ValidationReport } from './validation'
 
 export type { MasterPlayerList, MatchContext }
@@ -77,7 +78,7 @@ export async function buildUnifiedDatabase(options: BuildOptions = {}): Promise<
   players: UnifiedPlayer[]
   report: BuildReport
 }> {
-  const season = options.season ?? new Date().getFullYear()
+  const season = options.season ?? nflSeasonYear()
   const key = unifiedCacheKey('nfl', season)
   const cached = unifiedCache.get(key)
   if (cached && Date.now() < cached.expiresAt && options.cacheOnly !== true) {
@@ -105,7 +106,7 @@ async function buildUnifiedDatabaseInternal(options: BuildOptions = {}): Promise
   const master = await buildMasterPlayerList()
   log('info', 'pipeline', `Master list: ${master.count} total, ${master.fantasyCount} fantasy-relevant`)
 
-  const season = options.season ?? new Date().getFullYear()
+  const season = options.season ?? nflSeasonYear()
 
   const ctx = buildMatchContext(master)
 
@@ -340,7 +341,7 @@ export function unifiedToFantasyPlayerEnriched(
     standardRank: unified.adp?.standard ?? unified.rankings?.standard,
     auctionValue: unified.adp?.auction ?? 0,
     projection: unified.projection
-      ? { points: unified.projection.points, stats: unified.projection.stats }
+      ? { points: unified.projection.points, stats: unified.projection.stats, weekly: unified.projection.weekly }
       : undefined,
     sleeper: sleeperData,
     vegas: unified.vegas?.teamImpliedPoints != null ? unified.vegas : undefined,

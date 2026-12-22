@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SUPPORTED_SPORTS, SCORING_FORMATS, isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { nflSeasonYear } from '@/lib/season-types'
 import { buildUnifiedDatabase, unifiedToFantasyPlayerEnriched } from '@/lib/fantasy/unified-db'
 import { buildStealBoard, BOARD_POSITIONS, envAdjustedGap, type StealRow } from '@/lib/fantasy/steal-engine'
 import { applyInjuryGate, DEFAULT_CROSS_CHECK_TOP } from '@/lib/fantasy/injury-gate'
@@ -51,7 +52,7 @@ export async function GET(
     const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '40', 10) || 40, 1), 200)
     const offset = Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0)
     const seasonParam = url.searchParams.get('season')
-    const season = seasonParam ? parseInt(seasonParam, 10) : new Date().getFullYear()
+    const season = seasonParam ? parseInt(seasonParam, 10) : nflSeasonYear()
 
     if (!(SCORING_FORMATS as readonly string[]).includes(scoringFormat)) {
       return NextResponse.json({ error: `invalid-scoring. Must be one of: ${SCORING_FORMATS.join(', ')}` }, { status: 400 })

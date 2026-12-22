@@ -5,10 +5,7 @@ import { espnFetch } from './espn-fetch'
 export const NFL_SCOREBOARD_URL =
   'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
 
-/** NFL season Y spans Aug(Y)-Feb(Y+1); Jan/Feb games belong to season Y-1. */
-export function nflSeasonYear(now: Date = new Date()): number {
-  return now.getMonth() + 1 <= 2 ? now.getFullYear() - 1 : now.getFullYear()
-}
+export { nflSeasonYear } from './season-types'
 
 /**
  * All games for one NFL week (completed or not) from a single scoreboard

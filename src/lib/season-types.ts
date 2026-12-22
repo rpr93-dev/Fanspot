@@ -36,3 +36,25 @@ export function seasonTypeLabel(sport: string, type: number | null): string | un
   if (type === 4) return 'Summer League'
   return undefined
 }
+
+/** Regular-season week number of an event; null in preseason and the playoffs, whose weeks restart at 1. */
+export function regularSeasonWeek(event: any): number | null {
+  const week = event?.week?.number
+  return eventSeasonType(event) === 2 && typeof week === 'number' ? week : null
+}
+
+/** NFL season Y spans Aug(Y)-Feb(Y+1); Jan/Feb games belong to season Y-1. */
+export function nflSeasonYear(now: Date = new Date()): number {
+  return now.getMonth() + 1 <= 2 ? now.getFullYear() - 1 : now.getFullYear()
+}
+
+/**
+ * True from the day after Labor Day (the regular season opens that week) through
+ * mid-February (the Super Bowl), when fantasy drafts are over.
+ */
+export function nflSeasonUnderway(now: Date = new Date()): boolean {
+  const month = now.getMonth()
+  if (month < 8) return month === 0 || (month === 1 && now.getDate() <= 15)
+  const laborDay = 1 + ((8 - new Date(now.getFullYear(), 8, 1).getDay()) % 7)
+  return month > 8 || now.getDate() > laborDay
+}

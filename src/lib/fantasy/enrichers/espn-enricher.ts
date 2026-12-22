@@ -79,6 +79,8 @@ export interface RawEspnPlayer {
     stats?: Array<{
       statSourceId: number
       statSplitTypeId: number
+      /** Week number on weekly rows, 0 on season rows. */
+      scoringPeriodId?: number
       seasonId: number
       appliedTotal: number
       appliedAverage: number
@@ -256,9 +258,12 @@ function processEspnPlayers(
     // inside this loop and fail the entire unified-DB build — which emptied
     // /api/props projections and 500'd team-outlook, gating the Prop Model off.
     const allStats = raw.player.stats ?? []
-    const seasonProjection = allStats
-      .filter((s) => s.statSourceId === 1 && s.statSplitTypeId === 0)
-      .sort((a, b) => b.seasonId - a.seasonId)[0]
+    // Only the requested season counts. ESPN lists last season's projections too, and
+    // falling back to them priced unsigned players at a full season of points while
+    // everyone else's in-season figure covers only the games left.
+    const projected = allStats.filter((s) => s.statSourceId === 1 && s.seasonId === season)
+    const seasonProjection = projected.find((s) => s.statSplitTypeId === 0)
+    const weeks = projected.filter((s) => s.statSplitTypeId === 1)
 
     let projection: PlayerProjection | undefined
     if (seasonProjection) {
@@ -268,24 +273,19 @@ function processEspnPlayers(
         source: 'espn',
       }
     } else {
-      const weeklyProjections = allStats
-        .filter((s) => s.statSourceId === 1 && s.statSplitTypeId === 1)
-      const latestSeason = weeklyProjections.reduce((max, s) => Math.max(max, s.seasonId), 0)
-      if (latestSeason > 0) {
-        const seasonWeeks = weeklyProjections.filter((s) => s.seasonId === latestSeason)
-        const totalPoints = seasonWeeks.reduce((sum, s) => sum + (s.appliedTotal || 0), 0)
-        if (totalPoints > 0) {
-          const mergedStats: Record<string, number> = {}
-          for (const w of seasonWeeks) {
-            if (w.stats) {
-              for (const [k, v] of Object.entries(w.stats)) {
-                mergedStats[k] = (mergedStats[k] || 0) + v
-              }
-            }
-          }
-          projection = { points: totalPoints, stats: mergedStats, source: 'espn' }
+      const totalPoints = weeks.reduce((sum, s) => sum + (s.appliedTotal || 0), 0)
+      if (totalPoints > 0) {
+        const mergedStats: Record<string, number> = {}
+        for (const w of weeks) {
+          for (const [k, v] of Object.entries(w.stats ?? {})) mergedStats[k] = (mergedStats[k] || 0) + v
         }
+        projection = { points: totalPoints, stats: mergedStats, source: 'espn' }
       }
+    }
+    if (projection) {
+      projection.weekly = Object.fromEntries(
+        weeks.filter((s) => s.scoringPeriodId).map((s) => [s.scoringPeriodId, s.appliedTotal ?? 0]),
+      )
     }
 
     const seasonActuals = extractSeasonActuals(raw, season)

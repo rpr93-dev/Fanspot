@@ -129,6 +129,7 @@ export interface FantasyPlayerEnriched extends EspnFantasyPlayer {
   projection?: {
     points: number
     stats: Record<string, number>
+    weekly?: Record<number, number>
   }
   seasonActuals?: {
     points: number

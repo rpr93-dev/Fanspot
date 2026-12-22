@@ -21,6 +21,8 @@ export interface PlayerProjection {
   points: number
   stats: Record<string, number>
   source: 'espn' | 'internal' | 'historical'
+  /** Points by NFL week. During the season `points` covers only the games left. */
+  weekly?: Record<number, number>
 }
 
 export interface PlayerAdp {

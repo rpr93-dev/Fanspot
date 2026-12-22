@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { eventSeasonType, isPreseasonEvent, seasonTypeLabel } from '@/lib/season-types'
+import { eventSeasonType, isPreseasonEvent, nflSeasonUnderway, regularSeasonWeek, seasonTypeLabel } from '@/lib/season-types'
 
 describe('eventSeasonType', () => {
   it('prefers seasonType.type when present (provider-built events)', () => {
@@ -54,5 +54,28 @@ describe('seasonTypeLabel', () => {
     expect(seasonTypeLabel('NBA', 2)).toBeUndefined()
     expect(seasonTypeLabel('NBA', null)).toBeUndefined()
     expect(seasonTypeLabel('NBA', 9)).toBeUndefined()
+  })
+})
+
+describe('nflSeasonUnderway', () => {
+  it.each([
+    [2026, 7, 20, false], // drafts
+    [2026, 8, 7, false], // Labor Day
+    [2026, 8, 9, true], // opening week
+    [2026, 11, 21, true],
+    [2027, 0, 5, true],
+    [2027, 1, 20, false],
+    [2027, 8, 6, false], // Labor Day
+    [2027, 8, 7, true],
+  ])('%i month %i day %i: %s', (y, m, d, want) => {
+    expect(nflSeasonUnderway(new Date(y, m, d, 12))).toBe(want)
+  })
+})
+
+describe('regularSeasonWeek', () => {
+  it('ignores preseason and playoff week numbers', () => {
+    expect(regularSeasonWeek({ season: { type: 2 }, week: { number: 16 } })).toBe(16)
+    expect(regularSeasonWeek({ season: { type: 3 }, week: { number: 1 } })).toBeNull()
+    expect(regularSeasonWeek({ season: { type: 1 }, week: { number: 1 } })).toBeNull()
   })
 })
