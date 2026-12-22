@@ -18,7 +18,8 @@ import { dkDiskCacheArgs, dkDiskCacheMode, dkMemoryCacheAllowed } from '@/lib/dk
  * Docker scraper produced (`{ results: { '<book>': { props, count } } }`), so
  * the panel join and the ledger flatten read it unchanged. The Docker scraper
  * stays available as a fallback (SCRAPER_UNAVAILABLE semantics) but nothing
- * depends on it.
+ * depends on it. No lines: 404 DK_LINES_NOT_POSTED (DraftKings answered, the
+ * game or its props are not up yet) or 502 DK_LINES_UNAVAILABLE (an outage).
  */
 const execFileAsync = promisify(execFile)
 
@@ -61,6 +62,9 @@ function cached(key: string, fn: () => Promise<{ body?: unknown; error?: NextRes
   return p
 }
 
+/** dk_props.py EXIT_NOT_LISTED / EXIT_NO_PROPS: an answer, not a failure. */
+const DK_NOT_POSTED_EXITS: unknown[] = [4, 5]
+
 function runDkPython(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(PYTHON, ['-m', 'propmodel.dk_props', ...args], {
@@ -68,8 +72,9 @@ function runDkPython(args: string[]): Promise<string> {
       timeout: 120_000,
       maxBuffer: 32 * 1024 * 1024,
       encoding: 'utf8',
-    }, (err, stdout) => {
-      if (err) reject(err)
+    }, (err, stdout, stderr) => {
+      // execFile's error has no stderr of its own; `code` is the exit code.
+      if (err) reject(Object.assign(err, { stderr }))
       else resolve(stdout)
     })
   })
@@ -137,25 +142,25 @@ export async function POST(request: Request) {
     } catch (e) {
       cliErr = e
     }
-    // Python path broken (missing venv/module) — degrade to the Docker
-    // scraper before giving up. A clean "DK posted no lines" answer is NOT
-    // retried: the fallback would fail identically and just burn time.
+    // Degrade to the Docker scraper before giving up, even on a clean "not
+    // posted": it has found boards the direct fetch missed.
     const stderr = String(cliErr?.stderr ?? '')
     const msg = String(cliErr?.message ?? cliErr ?? '')
-    if (/no O\/U player props/i.test(stderr)) {
-      return { error: NextResponse.json(
-        { error: 'DK_LINES_UNAVAILABLE', message: 'DraftKings has not posted O/U player props for this game yet (boards usually appear within 1-2 days of the game).' },
-        { status: 404 },
-      ) }
-    }
+    const notPosted = DK_NOT_POSTED_EXITS.includes(cliErr?.code)
     const pythonUnavailable = /ENOENT/i.test(msg) || /ModuleNotFoundError|No module named/i.test(stderr)
-    if (!pythonUnavailable) {
+    if (!pythonUnavailable && !notPosted) {
       console.error('[dk-props] python run failed:', stderr.slice(0, 500) || msg.slice(0, 300))
     }
     try {
       const docker = await dockerScrape(String(sport).toUpperCase(), team, opponent, gameDate, gameTime)
       return { body: { results: docker.results, total_props: docker.total_props, scrape_time: docker.scrape_time, source: 'docker-scraper' } }
     } catch (d) {
+      if (notPosted) {
+        return { error: NextResponse.json(
+          { error: 'DK_LINES_NOT_POSTED', message: 'DraftKings has not posted player props for this game yet. They usually appear 1-2 days before it.' },
+          { status: 404 },
+        ) }
+      }
       console.error(`[dk-props] upstream failed: ${d}`)
       return { error: NextResponse.json(
         { error: 'DK_LINES_UNAVAILABLE', message: 'DraftKings lines are temporarily unavailable — try again in a moment.' },

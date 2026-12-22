@@ -135,3 +135,35 @@ def test_nhl_goalie_saves_board_is_read(monkeypatch):
     out = D.fetch_dk_lines("NHL", "PHI", "WSH", "20261222")
     assert [(p["player"], p["stat"], p["line"], p["over"], p["under"], p["team"])
             for p in out["results"]["DK NJ"]["props"]] == [("Logan Thompson", "saves", 24.5, -105, -130, "WAS")]
+
+
+# ── "not posted yet" is an answer; everything else is an outage ────────────
+LISTED = {"events": [_event("NYK", "DEN", "2026-12-23T00:10:00.0000000Z", eid=5)],
+          "categories": [{"id": 1, "name": "Player Points"}, {"id": 2, "name": "Player Assists"}]}
+EMPTY_BOARD = {"markets": [], "selections": []}
+
+
+def _run_cli(monkeypatch, capsys, pages, team="NYK"):
+    def get(path, timeout=30.0):
+        if isinstance(pages.get(path), dict):
+            return pages[path]
+        raise RuntimeError(f"DK HTTP 403 for {path}")
+    monkeypatch.setattr(D, "_dk_get", get)
+    code = D.main(["--sport", "NBA", "--team", team, "--opponent", "DEN", "--game-date", "20261223", "--no-cache"])
+    return code, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("pages,team,code", [
+    ({"/leagues/42648": LISTED}, "BOS", D.EXIT_NOT_LISTED),
+    ({"/leagues/42648": LISTED, "/events/5/categories/1": EMPTY_BOARD, "/events/5/categories/2": EMPTY_BOARD},
+     "NYK", D.EXIT_NO_PROPS),
+    ({"/leagues/42648": {**LISTED, "categories": []}}, "NYK", D.EXIT_NO_PROPS),
+    # outages: blocked, an empty league feed, and a board we could not read
+    ({}, "NYK", D.EXIT_FAILED),
+    ({"/leagues/42648": {"events": []}}, "NYK", D.EXIT_FAILED),
+    ({"/leagues/42648": LISTED, "/events/5/categories/1": EMPTY_BOARD}, "NYK", D.EXIT_FAILED),
+])
+def test_cli_exit_code_separates_not_posted_from_an_outage(monkeypatch, capsys, pages, team, code):
+    got, err = _run_cli(monkeypatch, capsys, pages, team)
+    assert got == code and len({D.EXIT_FAILED, D.EXIT_NOT_LISTED, D.EXIT_NO_PROPS, 0}) == 4
+    assert '"message"' in err

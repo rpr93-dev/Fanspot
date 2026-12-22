@@ -102,6 +102,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   const [modelLoaded, setModelLoaded] = useState(false)
   const [oddsStatus, setOddsStatus] = useState<Record<string, 'loading' | 'found' | 'none' | 'no-game' | 'error'>>({})
   const [scraperError, setScraperError] = useState<string | null>(null)
+  const [scraperNotPosted, setScraperNotPosted] = useState(false)
   const [boxScoreGaveUp, setBoxScoreGaveUp] = useState(false)
   const tabDefaultedRef = useRef(false)
   // Once the reader picks a tab themselves, no automatic rule moves it again.
@@ -325,6 +326,10 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
             if (scraperJson?.results) {
               setScraperData((prev) => ({ ...prev, [teamAbbr]: { ...scraperJson, scrapeTime: scraperJson.scrapedAt } }))
             }
+          } else if (scraperRes.status === 404) {
+            setScraperNotPosted(true)
+          } else {
+            throw new Error(`HTTP ${scraperRes.status}`)
           }
         } catch (err) {
           console.error(`[scraper] Failed for ${teamAbbr}:`, err)
@@ -649,6 +654,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                   scraperLoading={mergedScraperLoading}
                   scraperData={mergedScraperData}
                   scraperError={scraperError}
+                  scraperNotPosted={scraperNotPosted}
                   isLive={isLive}
                   phase={isFinal ? 'final' : isLive ? 'live' : 'pre'}
                   liveBoxScore={boxScore}

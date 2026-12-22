@@ -1,14 +1,16 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 
 const runs: string[][] = []
 let nextStdout = ''
+let failWith: Error | null = null
 
 vi.mock('@/lib/propModel', () => ({ MODEL_DIR: '/fake/prop-model', PYTHON: '/fake/venv/python' }))
 vi.mock('@/lib/rate-limit', () => ({ checkRateLimit: () => null }))
 vi.mock('child_process', () => {
-  const execFile = (_cmd: string, args: string[], _opts: unknown, cb: (e: unknown, out: string) => void) => {
+  const execFile = (_cmd: string, args: string[], _opts: unknown, cb: (e: unknown, out: string, err: string) => void) => {
     runs.push(args)
-    cb(null, nextStdout)
+    if (failWith) cb(failWith, '', '{"message": "why"}')
+    else cb(null, nextStdout, '')
   }
   return { default: { execFile }, execFile }
 })
@@ -56,5 +58,37 @@ describe('/api/dk-props cache policy', () => {
     expect(runs.at(-1)).not.toContain('--no-cache')
     expect(runs.at(-1)).not.toContain('--refresh')
     expect(j).toMatchObject({ cached: true, scrapedAt: '2026-12-14T19:00:00+00:00' })
+  })
+})
+
+describe('/api/dk-props when there are no lines', () => {
+  // Node reports a non-zero exit as err.code; stderr is a callback argument,
+  // never a property of the error.
+  const exits = (code: number | string) => { failWith = Object.assign(new Error('Command failed'), { code }) }
+  const docker = (ok: boolean) => vi.stubGlobal('fetch', vi.fn(async () => ok
+    ? Response.json({ results: { 'DK NJ': { props: [{ player: 'A' }] } }, scrape_time: 't' })
+    : new Response('no open DraftKings event', { status: 500 })))
+  afterEach(() => { failWith = null; vi.unstubAllGlobals() })
+  const post = async (over: Record<string, unknown>) => (await import('../route')).POST(body({ fresh: true, ...over }))
+
+  it.each([[4, 'nba'], [5, 'nba'], [4, 'nfl'], [5, 'nfl']])('exit %i (%s): 404 not posted', async (code, sport) => {
+    exits(code); docker(false)
+    const res = await post({ sport })
+    expect(res.status).toBe(404)
+    expect((await res.json()).error).toBe('DK_LINES_NOT_POSTED')
+  })
+
+  it.each([3, 1, 'ENOENT'])('exit %s: 502 outage', async (code) => {
+    exits(code); docker(false)
+    const res = await post({})
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toBe('DK_LINES_UNAVAILABLE')
+  })
+
+  it('still tries the Docker scraper first: it has found NFL boards the direct fetch missed', async () => {
+    exits(5); docker(true)
+    const res = await post({ sport: 'nfl' })
+    expect(res.status).toBe(200)
+    expect((await res.json()).totalProps).toBe(1)
   })
 })

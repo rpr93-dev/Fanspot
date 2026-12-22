@@ -148,6 +148,18 @@ SELECT_LABELS = ("over", "under")
 _CACHE_TTL_DEFAULT = 30 * 60  # seconds — DK moves lines slowly pre-game
 
 
+# CLI exit codes: "not posted yet" is an answer, anything else is an outage.
+EXIT_FAILED = 3
+EXIT_NOT_LISTED = 4  # DraftKings has no open event for this game
+EXIT_NO_PROPS = 5    # the event is up, its player O/U boards are not
+
+
+class NotPosted(RuntimeError):
+    def __init__(self, exit_code: int, message: str):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
 def _canonical(abbr: str, sport: str) -> str:
     """Fold non-canonical DK shortNames ('NY' -> 'NYK') before matching."""
     up = (abbr or "").strip().upper()
@@ -236,7 +248,7 @@ def _find_event(feed: dict, team: str, opponent: str, day: str, sport: str) -> d
         candidates.append((e, start))
 
     if not candidates:
-        raise RuntimeError(f"no open DraftKings event for {team} vs {opponent}")
+        raise NotPosted(EXIT_NOT_LISTED, f"no open DraftKings event for {team} vs {opponent}")
 
     def _diff(start: str) -> int:
         try:
@@ -315,6 +327,8 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
         raise RuntimeError("game_date must be YYYYMMDD")
 
     feed = _dk_get(f"/leagues/{league_id}")
+    if not feed.get("events"):
+        raise RuntimeError(f"DraftKings returned an empty {sport} feed")
     event = _find_event(feed, team, opponent, day, sport)
     event_id = str(event["id"])
     team_roles = _team_roles(event, sport)
@@ -323,6 +337,7 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
     # not name explicitly simply yields nothing for that category.
     want = set(DK_CATEGORIES.get(sport, ()))
     rows: list[DkRow] = []
+    unread = None
     for cat in feed.get("categories") or []:
         name = str(cat.get("name") or "").strip().lower()
         cat_id = cat.get("id")
@@ -334,6 +349,7 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
             board = _dk_get(f"/events/{event_id}/categories/{cat_id}")
         except Exception as e:
             logger.warning("DK category %s failed: %s", cat.get("name"), str(e)[:120])
+            unread = e
             continue
         rows.extend(_board_rows(board, sport, team_roles))
 
@@ -348,7 +364,10 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
         seen.add(k)
         unique.append(r)
     if not unique:
-        raise RuntimeError(
+        if unread is not None:
+            raise RuntimeError(f"DraftKings boards could not be read: {unread}")
+        raise NotPosted(
+            EXIT_NO_PROPS,
             f"DraftKings posted no O/U player props for {team} vs {opponent} on {day} "
             "(boards often appear within ~1-2 days of the game)")
 
@@ -473,9 +492,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         out = run()
+    except NotPosted as e:
+        print(json.dumps({"error": "DK_NOT_POSTED", "message": str(e)}), file=sys.stderr)
+        return e.exit_code
     except Exception as e:
         print(json.dumps({"error": "DK_FETCH_FAILED", "message": str(e)}), file=sys.stderr)
-        return 3
+        return EXIT_FAILED
     text = json.dumps(out)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

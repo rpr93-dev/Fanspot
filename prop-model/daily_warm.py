@@ -19,6 +19,8 @@ import json
 import sys
 import urllib.request
 
+from line_refresh import not_posted
+
 SCOREBOARD_SPORTS = {
     "NBA": "basketball/nba",
     "NHL": "hockey/nhl",
@@ -131,7 +133,7 @@ def main() -> int:
                          e["date"][:10].replace("-", ""), sport, e["date"])
     print(f"[warm] {len(games)} imminent games", flush=True)
 
-    ok = fail = 0
+    ok = fail = waiting = 0
     for g in games:
         tag = f"{g['sport']} {g['away']}@{g['home']} {g['date']}"
         try:
@@ -163,9 +165,13 @@ def main() -> int:
             print(f"[warm] DK lines {tag}: {books}", flush=True)
             ok += 1
         except Exception as e:
+            if not_posted(e):
+                print(f"[warm] DK lines {tag}: not posted yet", flush=True)
+                waiting += 1
+                continue
             print(f"[warm] DK lines {tag} FAILED: {e}", flush=True)
             fail += 1
-    print(f"[warm] done: {ok} scraped, {fail} failed", flush=True)
+    print(f"[warm] done: {ok} scraped, {waiting} not posted, {fail} failed", flush=True)
     return 0 if fail == 0 else 2
 
 

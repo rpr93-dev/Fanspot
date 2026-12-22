@@ -173,6 +173,7 @@ export default function NextGamePanel({
   scraperLoading,
   scraperData,
   scraperError,
+  scraperNotPosted,
   liveBoxScore,
   isLive,
   compact,
@@ -203,6 +204,8 @@ export default function NextGamePanel({
   scraperLoading?: boolean
   scraperData?: any
   scraperError?: string | null
+  /** The book answered but has no props up for this game yet (not an error). */
+  scraperNotPosted?: boolean
   liveBoxScore?: any | null
   isLive?: boolean
   compact?: boolean
@@ -2055,6 +2058,8 @@ export default function NextGamePanel({
                   'Scraping lines…'
                 ) : scraperData ? (
                   <>Scraped lines · <span className="font-mono text-fs-text">{scraperData.totalProps || 0} props</span> · {Object.keys(scraperData.results || {}).length} books</>
+                ) : scraperNotPosted ? (
+                  'Scraped lines · not posted yet'
                 ) : scraperError ? (
                   <span className="text-fs-red">Scraped lines · failed</span>
                 ) : (
@@ -2097,6 +2102,8 @@ export default function NextGamePanel({
                       </p>
                     )}
                   </>
+                ) : scraperNotPosted ? (
+                  <span className="text-fs-muted-2">DraftKings usually posts player props 1-2 days before the game.</span>
                 ) : scraperError ? (
                   <span className="text-fs-red">{scraperError}</span>
                 ) : (

@@ -21,5 +21,7 @@ LOG="$ROOT/prop-model/daily-warm.log"
   # Live props + DK lines for games kicking off in the next 96h.
   # Public deployment: the app is published under /fanspot (port 3010, pm2).
   "./.venv/bin/python" "$ROOT/prop-model/daily_warm.py" --hours 96 --base http://127.0.0.1:3010/fanspot 2>&1
-  echo "===== $(date -u +%FT%TZ) daily warm end (exit $?) ====="
+  rc=$?  # before $(date) below replaces it
+  echo "===== $(date -u +%FT%TZ) daily warm end (exit $rc) ====="
 } >> "$LOG" 2>&1
+exit "$rc"
