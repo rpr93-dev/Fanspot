@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from line_refresh import _flatten_scrape
+from propmodel import dk_props as D
 from propmodel.dk_props import _board_rows, _find_event, _stat_key, DkRow
 
 
@@ -108,3 +109,29 @@ def test_find_event_raises_without_pair():
     feed = {"events": []}
     with pytest.raises(RuntimeError):
         _find_event(feed, "NYK", "DEN", "20261108", "NBA")
+
+
+def _event(home, away, start, eid=1, status="NOT_STARTED"):
+    return {"id": eid, "status": status, "startEventDate": start, "participants": [
+        {"metadata": {"shortName": home}, "venueRole": "Home"}, {"metadata": {"shortName": away}, "venueRole": "Away"}]}
+
+
+@pytest.mark.parametrize("sport", ["NBA", "NHL"])
+def test_utah_is_found_by_its_espn_code(sport):
+    feed = {"events": [_event("UTA", "DEN", "2026-12-23T02:10:00.0000000Z")]}
+    assert _find_event(feed, "UTAH", "DEN", "20261222", sport)["id"] == 1
+
+
+def test_nhl_goalie_saves_board_is_read(monkeypatch):
+    # board and market names as DraftKings serves them (December 2026)
+    feed = {"events": [_event("WAS", "PHI", "2026-12-23T00:10:00.0000000Z", eid=77)],
+            "categories": [{"id": 496, "name": "Game Lines"}, {"id": 1064, "name": "Goalie Props"}]}
+    board = {"markets": [{"id": 5, "marketType": {"name": "Player Saves OU In House Pre Match"}},
+                         {"id": 6, "marketType": {"name": "Saves - 3rd Period"}}],
+             "selections": [_sel(m, side, 24.5, "Logan Thompson", "HomePlayer", odds) for m in (5, 6)
+                            for side, odds in (("Over", "-105"), ("Under", "−130"))]}
+    pages = {"/leagues/42133": feed, "/events/77/categories/1064": board}
+    monkeypatch.setattr(D, "_dk_get", lambda path, timeout=30.0: pages[path])
+    out = D.fetch_dk_lines("NHL", "PHI", "WSH", "20261222")
+    assert [(p["player"], p["stat"], p["line"], p["over"], p["under"], p["team"])
+            for p in out["results"]["DK NJ"]["props"]] == [("Logan Thompson", "saves", 24.5, -105, -130, "WAS")]

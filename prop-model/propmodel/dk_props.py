@@ -65,7 +65,7 @@ DK_LEAGUE_IDS = {
 DK_CATEGORIES = {
     "NFL": ("passing props", "rushing props", "receiving props", "td scorers"),
     "NBA": ("player points", "player threes", "player rebounds", "player assists"),
-    "NHL": ("player goals", "player assists", "player total saves", "player shots on goal"),
+    "NHL": ("player goals", "player assists", "player total saves", "goalie props", "player shots on goal"),
     "MLB": ("batter hits", "batter total bases", "batter home runs",
             "batter rbis", "pitcher strikeouts"),
 }
@@ -111,7 +111,7 @@ DK_KEYWORDS = {
     ],
     "NHL": [
         ("shots_on_goal", "shots"),
-        ("total_saves", "saves"),
+        ("saves", "saves"),
         ("goals", "goals"),
         ("assists", "assists"),
         ("points", "points"),
@@ -135,12 +135,12 @@ _DK_SKIP_RE = re.compile(
 )
 
 # DK shortName -> canonical abbreviation (the board spells some teams
-# differently from ESPN/fantasy codes).
+# differently from ESPN/fantasy codes). ESPN calls Utah UTAH in both leagues.
 _DK_ALIASES = {
     "NBA": {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP",
-            "WSH": "WAS", "PHX": "PHO"},
+            "WSH": "WAS", "PHX": "PHO", "UTAH": "UTA", "UTH": "UTA"},
     "NFL": {"WSH": "WAS"},
-    "NHL": {"WSH": "WAS"},
+    "NHL": {"WSH": "WAS", "UTAH": "UTA"},
     "MLB": {"WSH": "WAS"},
 }
 
