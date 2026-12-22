@@ -104,14 +104,61 @@ export interface StandingGroup {
 }
 
 function pctOf(r: StandingRow): number {
-  return r.pct ?? (r.wins != null && r.losses != null && r.wins + r.losses > 0
-    ? r.wins / (r.wins + r.losses)
-    : 0)
+  if (r.pct != null) return r.pct
+  const ties = r.ties ?? 0
+  const games = (r.wins ?? 0) + (r.losses ?? 0) + ties
+  return games > 0 ? ((r.wins ?? 0) + ties / 2) / games : 0
 }
 
-/** Group rows by conference/division, sorted by pct descending. */
+/**
+ * ESPN's conference seed already applies the league's tiebreakers, so it decides. Without
+ * one (the scoreboard fallback) use points where there is no win percentage (NHL), else pct.
+ */
+export function compareStandings(a: StandingRow, b: StandingRow): number {
+  const seedA = numOrNull(a.extra.playoffSeed)
+  const seedB = numOrNull(b.extra.playoffSeed)
+  if (seedA != null && seedB != null && seedA !== seedB) return seedA - seedB
+  const ptsA = a.pct == null ? numOrNull(a.extra.points) : null
+  const ptsB = b.pct == null ? numOrNull(b.extra.points) : null
+  if (ptsA != null && ptsB != null && ptsA !== ptsB) return ptsB - ptsA
+  return pctOf(b) - pctOf(a)
+}
+
+export type PlayoffSpot = 'in' | 'play-in'
+
+/**
+ * Who would be in if the season ended today, by abbreviation. This is a position, not a
+ * clinch. NFL: 7 per conference. NBA: 6, then 7-10 in the play-in. MLB: 6 per league.
+ * NHL: top 3 of each division, then the next 2 in the conference.
+ */
+export function playoffSpots(sport: SportKey, rows: StandingRow[]): Map<string, PlayoffSpot> {
+  const spots = new Map<string, PlayoffSpot>()
+  const started = rows.some((r) => (r.wins ?? 0) + (r.losses ?? 0) > 0)
+  const seeded = rows.filter((r) => numOrNull(r.extra.playoffSeed) != null).sort(compareStandings)
+  if (!started) return spots
+  if (sport === 'NHL') {
+    for (const conf of new Set(seeded.map((r) => r.conference))) {
+      const inDivision: Record<string, number> = {}
+      let wildCards = 0
+      for (const r of seeded.filter((x) => x.conference === conf)) {
+        inDivision[r.division] = (inDivision[r.division] ?? 0) + 1
+        if (inDivision[r.division] <= 3 || wildCards++ < 2) spots.set(r.abbr, 'in')
+      }
+    }
+    return spots
+  }
+  const direct = sport === 'NFL' ? 7 : 6
+  for (const r of seeded) {
+    const seed = Number(r.extra.playoffSeed)
+    if (seed <= direct) spots.set(r.abbr, 'in')
+    else if (sport === 'NBA' && seed <= 10) spots.set(r.abbr, 'play-in')
+  }
+  return spots
+}
+
+/** Group rows by conference/division, in standings order. */
 export function groupStandingsRows(rows: StandingRow[]): StandingGroup[] {
-  const sorted = [...rows].sort((a, b) => pctOf(b) - pctOf(a))
+  const sorted = [...rows].sort(compareStandings)
   const conferences = [...new Set(sorted.map((r) => r.conference).filter(Boolean))].sort()
   const groups = conferences.map((conf) => {
     const confTeams = sorted.filter((r) => r.conference === conf)

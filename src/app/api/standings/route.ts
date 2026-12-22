@@ -5,8 +5,10 @@ import { fetchOrCache } from '@/lib/cache/cacheService'
 import { invalidParam, isAllowedSport, isValidTeam } from '@/lib/api-validation'
 import { TTL } from '@/lib/cache/ttl'
 import { espnFetch } from '@/lib/espn-fetch'
+import { groupStandingsRows, normalizeStandingsChildren, playoffSpots, type PlayoffSpot } from '@/lib/standings'
+import type { SportKey, StandingRow } from '@/lib/models'
 
-interface StandingRow {
+interface SlimRow {
   abbr: string
   name: string
   logo: string
@@ -14,11 +16,14 @@ interface StandingRow {
   conference: string
   division: string
   teamId: string
+  /** NHL only: what its table is ranked on. */
+  points?: string
+  playoff?: PlayoffSpot
 }
 
 interface ConferenceGroup {
   name: string
-  divisions: { name: string; teams: StandingRow[] }[]
+  divisions: { name: string; teams: SlimRow[] }[]
 }
 
 function cleanRecord(raw: string | undefined | any[]): string {
@@ -31,35 +36,41 @@ function cleanRecord(raw: string | undefined | any[]): string {
   return ''
 }
 
-function parsePct(record: string): number {
-  const parts = record.split('-')
-  if (parts.length >= 2) {
-    const w = parseInt(parts[0], 10)
-    const l = parseInt(parts[1], 10)
-    if (w + l > 0) return w / (w + l)
+/** A row from a bare scoreboard record, for when the standings feed is down. */
+function rowFromRecord(sport: string, abbr: string, name: string, record: string, match?: (typeof teams)[number]): StandingRow {
+  const [w, l, t] = record.split('-').map((n) => parseInt(n, 10))
+  const wins = Number.isFinite(w) ? w : null
+  return {
+    abbr,
+    name,
+    logo: `https://a.espncdn.com/i/teamlogos/${sport.toLowerCase()}/500/${abbr.toLowerCase()}.png`,
+    teamId: match?.id ?? '',
+    conference: match?.conference ?? '',
+    division: match?.division ?? '',
+    wins,
+    losses: Number.isFinite(l) ? l : null,
+    ties: Number.isFinite(t) ? t : null,
+    pct: null,
+    extra: { record, ...(sport.toUpperCase() === 'NHL' && wins != null ? { points: String(wins * 2 + (t || 0)) } : {}) },
   }
-  return 0
 }
 
-function groupStandings(standings: StandingRow[]): ConferenceGroup[] {
-  const sorted = standings.sort((a, b) => {
-    const pctA = parsePct(a.record)
-    const pctB = parsePct(b.record)
-    return pctB - pctA
-  })
-
-  const conferences = [...new Set(sorted.map((s) => s.conference).filter(Boolean))].sort()
-  return conferences.map((conf) => {
-    const confTeams = sorted.filter((s) => s.conference === conf)
-    const divisions = [...new Set(confTeams.map((s) => s.division).filter(Boolean))].sort()
-    return {
-      name: conf,
-      divisions: divisions.map((div) => ({
-        name: div,
-        teams: confTeams.filter((s) => s.division === div),
+function slimGroups(sport: SportKey, rows: StandingRow[]): ConferenceGroup[] {
+  const spots = playoffSpots(sport, rows)
+  return groupStandingsRows(rows)
+    .filter((g) => g.name)
+    .map((g) => ({
+      name: g.name,
+      divisions: g.divisions.map((d) => ({
+        name: d.name,
+        teams: d.teams.map((t) => ({
+          abbr: t.abbr, name: t.name, logo: t.logo, teamId: t.teamId, conference: t.conference, division: t.division,
+          record: t.extra.record ?? '',
+          points: sport === 'NHL' ? t.extra.points : undefined,
+          playoff: spots.get(t.abbr),
+        })),
       })),
-    }
-  })
+    }))
 }
 
 export async function GET(request: Request) {
@@ -110,7 +121,7 @@ export async function GET(request: Request) {
 
       const isInSeason = (s: string): boolean => {
         switch (s) {
-          case 'NFL': return month >= 8 && month <= 12
+          case 'NFL': return month >= 8 || month <= 2
           case 'NBA': return month >= 10 || month <= 6
           case 'NHL': return month >= 10 || month <= 6
           case 'MLB': return month >= 3 && month <= 10
@@ -129,33 +140,7 @@ export async function GET(request: Request) {
         }
 
         const data = await res.json()
-        const children: any[] = data?.children ?? []
-
-        for (const child of children) {
-          const entries: any[] = child?.standings?.entries ?? []
-          for (const entry of entries) {
-            const team = entry?.team
-            if (!team?.abbreviation) continue
-
-            const abbr = team.abbreviation.toUpperCase()
-            const allStats: any[] = entry.stats ?? []
-            const overallStat = allStats.find((s: any) => s.type === 'total' || s.type === 'overall' || s.name === 'overall')
-            const record = cleanRecord(overallStat?.summary ?? overallStat?.displayValue ?? allStats)
-
-            const logo = team.logos?.[0]?.href ?? ''
-
-            const match = teamMap.get(abbr)
-            standings.push({
-              abbr,
-              name: team.displayName ?? abbr,
-              logo,
-              record,
-              conference: match?.conference ?? '',
-              division: match?.division ?? '',
-              teamId: match?.id ?? '',
-            })
-          }
-        }
+        standings.push(...normalizeStandingsChildren(data?.children ?? [], sport.toUpperCase() as SportKey))
       } catch (err) {
         console.error(`[standings] v2 API failed for ${sport}:`, err)
 
@@ -211,15 +196,7 @@ export async function GET(request: Request) {
                   const recs = comp.records ?? []
                   const overall = Array.isArray(recs) ? recs.find((r: any) => r.name === 'overall') : null
                   const match = teamMap.get(abbr.toUpperCase())
-                  standings.push({
-                    abbr,
-                    name: comp.team.displayName ?? abbr,
-                    logo: `https://a.espncdn.com/i/teamlogos/${sport.toLowerCase()}/500/${abbr.toLowerCase()}.png`,
-                    record: cleanRecord(overall?.summary ?? ''),
-                    conference: match?.conference ?? '',
-                    division: match?.division ?? '',
-                    teamId: match?.id ?? '',
-                  })
+                  standings.push(rowFromRecord(sport, abbr, comp.team.displayName ?? abbr, cleanRecord(overall?.summary ?? ''), match))
                 }
               }
             }
@@ -237,15 +214,7 @@ export async function GET(request: Request) {
                   const recs = comp.records ?? []
                   const overall = Array.isArray(recs) ? recs.find((r: any) => r.name === 'overall') : null
                   const match = teamMap.get(abbr.toUpperCase())
-                  standings.push({
-                    abbr,
-                    name: comp.team.displayName ?? abbr,
-                    logo: `https://a.espncdn.com/i/teamlogos/${sport.toLowerCase()}/500/${abbr.toLowerCase()}.png`,
-                    record: cleanRecord(overall?.summary ?? ''),
-                    conference: match?.conference ?? '',
-                    division: match?.division ?? '',
-                    teamId: match?.id ?? '',
-                  })
+                  standings.push(rowFromRecord(sport, abbr, comp.team.displayName ?? abbr, cleanRecord(overall?.summary ?? ''), match))
                 }
               }
             }
@@ -255,7 +224,7 @@ export async function GET(request: Request) {
         }
       }
 
-      const grouped = groupStandings(standings)
+      const grouped = slimGroups(sport.toUpperCase() as SportKey, standings)
       return { standings: grouped, teamStanding: `${teamConference} ${teamDivision}`.trim() }
     }
   )

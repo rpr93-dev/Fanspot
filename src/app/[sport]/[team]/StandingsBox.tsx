@@ -12,6 +12,8 @@ interface StandingsEntry {
   conference: string
   division: string
   teamId: string
+  points?: string
+  playoff?: 'in' | 'play-in'
 }
 
 interface DivisionGroup {
@@ -35,12 +37,17 @@ interface StandingsBoxProps {
   standingsMessage?: string
 }
 
-// Playoff slots by conference (non-MLB: ranked across divisions; MLB: top per division)
-const PLAYOFF_SLOTS: Record<string, number> = {
-  NFL: 7,
-  NBA: 6,
-  NHL: 8,
-  MLB: 3,
+const SPOT_LABEL = { in: 'Currently in a playoff spot', 'play-in': 'Currently in a play-in spot' }
+
+/** Filled for a playoff spot, a ring for the NBA play-in. */
+function SpotDot({ spot, label }: { spot: 'in' | 'play-in'; label?: string }) {
+  return (
+    <span
+      className="h-1.5 w-1.5 rounded-full border border-fs-muted-2"
+      style={spot === 'in' ? { backgroundColor: 'var(--color-fs-muted-2)' } : undefined}
+      {...(label ? { role: 'img', 'aria-label': label, title: label } : { 'aria-hidden': true })}
+    />
+  )
 }
 
 const CITY_PREFIX =
@@ -50,8 +57,10 @@ function parseRecord(record: string): { w: number; l: number; pct: number } {
   const parts = record.split('-')
   const w = parseInt(parts[0], 10) || 0
   const l = parseInt(parts[1], 10) || 0
-  const games = w + l
-  return { w, l, pct: games > 0 ? w / games : 0 }
+  // Only the NFL's percentage is shown with a third number, where a tie is half a win.
+  const ties = parseInt(parts[2], 10) || 0
+  const games = w + l + ties
+  return { w, l, pct: games > 0 ? (w + ties / 2) / games : 0 }
 }
 
 function formatPct(record: string): string {
@@ -79,6 +88,7 @@ export default function StandingsBox({
 }: StandingsBoxProps) {
   const [showAll, setShowAll] = useState(false)
   const [compact, setCompact] = useState(false)
+  const isNhl = sport.toUpperCase() === 'NHL'
   const listRef = useRef<HTMLDivElement>(null)
 
   const filteredStandings = showAll
@@ -174,11 +184,12 @@ export default function StandingsBox({
                         <span className="w-5 text-center shrink-0">#</span>
                         <span className="w-4 shrink-0" />
                         <span className="flex-1">Team</span>
-                        <span className="w-11 text-right shrink-0">W-L</span>
-                        {!compact && (
+                        <span className="w-11 text-right shrink-0">{isNhl ? 'W-L-OT' : 'W-L'}</span>
+                        {isNhl && <span className="w-8 text-right shrink-0">PTS</span>}
+                        {!compact && !isNhl && (
                           <span className="w-10 text-right shrink-0">PCT</span>
                         )}
-                        {!compact && (
+                        {!compact && !isNhl && (
                           <span className="w-8 text-right shrink-0">GB</span>
                         )}
                       </div>
@@ -186,7 +197,6 @@ export default function StandingsBox({
                       <div className="space-y-px">
                         {div.teams.map((entry, i) => {
                           const isMyTeam = entry.abbr === getEspnAbbr(teamId, teamAbbr)
-                          const playoff = PLAYOFF_SLOTS[sport.toUpperCase()] != null && i < PLAYOFF_SLOTS[sport.toUpperCase()]!
                           return (
                             <Link
                               prefetch={false}
@@ -212,15 +222,7 @@ export default function StandingsBox({
 
                               {/* playoff dot */}
                               <span className="w-4 flex justify-center shrink-0">
-                                {playoff ? (
-                                  <span
-                                    className="h-1.5 w-1.5 rounded-full"
-                                    style={{ backgroundColor: 'var(--color-fs-muted-2)' }}
-                                    title="Playoff position"
-                                  />
-                                ) : (
-                                  <span className="h-1.5 w-1.5" />
-                                )}
+                                {entry.playoff && <SpotDot spot={entry.playoff} label={SPOT_LABEL[entry.playoff]} />}
                               </span>
 
                               {/* logo */}
@@ -252,7 +254,16 @@ export default function StandingsBox({
                                 {entry.record || '—'}
                               </span>
 
-                              {!compact && (
+                              {isNhl && (
+                                <span
+                                  className={`w-8 text-right shrink-0 text-xs tabular-nums ${
+                                    isMyTeam ? 'text-fs-text font-semibold' : 'text-fs-muted'
+                                  }`}
+                                >
+                                  {entry.points ?? '—'}
+                                </span>
+                              )}
+                              {!compact && !isNhl && (
                                 <span
                                   className={`w-10 text-right shrink-0 text-xs tabular-nums ${
                                     isMyTeam ? 'text-fs-text' : 'text-fs-muted-2'
@@ -261,7 +272,7 @@ export default function StandingsBox({
                                   {entry.record ? formatPct(entry.record) : '—'}
                                 </span>
                               )}
-                              {!compact && (
+                              {!compact && !isNhl && (
                                 <span
                                   className={`w-8 text-right shrink-0 text-[11px] tabular-nums ${
                                     isMyTeam ? 'text-fs-text' : 'text-fs-muted-2'
@@ -284,16 +295,21 @@ export default function StandingsBox({
             <div className="flex items-center gap-3 px-1 pt-1 text-[11px] text-fs-muted-2">
 
               <span className="flex items-center gap-1.5">
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: 'var(--color-fs-muted-2)' }}
-                />
-                Playoff spot
+                <SpotDot spot="in" />
+                In a playoff spot now
               </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-px w-3 bg-current opacity-40" />
-                GB · games behind
-              </span>
+              {sport.toUpperCase() === 'NBA' && (
+                <span className="flex items-center gap-1.5">
+                  <SpotDot spot="play-in" />
+                  Play-in
+                </span>
+              )}
+              {!isNhl && !compact && (
+                <span className="flex items-center gap-1">
+                  <span className="inline-block h-px w-3 bg-current opacity-40" />
+                  GB · games behind
+                </span>
+              )}
             </div>
           </div>
         </div>
