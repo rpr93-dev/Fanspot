@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import type { SportKey } from '@/lib/models'
 import { sportTheme, type SportTheme } from '@/lib/sportTheme'
 import { SportMotif } from './SportMotif'
@@ -66,9 +67,9 @@ function surfaceSize(t: SportTheme): string | undefined {
 /**
  * League hub hero: big display title on that league's own surface, its
  * signature motif (field/court/rink/diamond/circuit) drawn clearly, the
- * league's facts as chips, and an in-page jump nav.
+ * league's facts as chips, an in-page jump nav, and `links` to the league's own pages.
  */
-export function SportHero({ sport, jumps }: { sport: SportKey; jumps?: HeroJump[] }) {
+export function SportHero({ sport, jumps, links = [] }: { sport: SportKey; jumps?: HeroJump[]; links?: { href: string; label: string }[] }) {
   const t = sportTheme(sport)
   const facts = t.tagline.split('·').map((s) => s.trim()).filter(Boolean)
   return (
@@ -123,6 +124,15 @@ export function SportHero({ sport, jumps }: { sport: SportKey; jumps?: HeroJump[
               >
                 {j.label}
               </a>
+            ))}
+          </nav>
+        )}
+        {links.length > 0 && (
+          <nav aria-label={`More ${t.label} pages`} className="flex flex-wrap gap-x-5 gap-y-2 mt-4">
+            {links.map((l) => (
+              <Link key={l.href} href={l.href} className="text-sm font-semibold text-white underline decoration-white/40 underline-offset-4 hover:decoration-white">
+                {l.label}
+              </Link>
             ))}
           </nav>
         )}
