@@ -128,8 +128,8 @@ const NBA: Record<NbaTrackingCategory, { label: string; measure: string; metrics
     label: 'Speed and distance', measure: 'SpeedDistance',
     metrics: [
       { key: 'avgSpeed', column: 'AVG_SPEED', label: 'Average speed', short: 'MPH', unit: 'mph', decimals: 2, better: 'high', description: 'Average speed while on the floor.' },
-      { key: 'avgSpeedOffense', column: 'AVG_SPEED_OFF', label: 'Average speed on offence', short: 'OFF MPH', unit: 'mph', decimals: 2, better: 'high', description: 'Average speed on offence.' },
-      { key: 'avgSpeedDefense', column: 'AVG_SPEED_DEF', label: 'Average speed on defence', short: 'DEF MPH', unit: 'mph', decimals: 2, better: 'high', description: 'Average speed on defence.' },
+      { key: 'avgSpeedOffense', column: 'AVG_SPEED_OFF', label: 'Average speed on offense', short: 'OFF MPH', unit: 'mph', decimals: 2, better: 'high', description: 'Average speed on offense.' },
+      { key: 'avgSpeedDefense', column: 'AVG_SPEED_DEF', label: 'Average speed on defense', short: 'DEF MPH', unit: 'mph', decimals: 2, better: 'high', description: 'Average speed on defense.' },
       { key: 'distance', column: 'DIST_MILES', label: 'Distance per game', short: 'MI', unit: 'miles', decimals: 1, better: 'high', description: 'Miles run per game.' },
     ],
   },
@@ -170,7 +170,7 @@ const NBA: Record<NbaTrackingCategory, { label: string; measure: string; metrics
     ],
   },
   rimDefense: {
-    label: 'Rim defence', measure: 'Defense',
+    label: 'Rim defense', measure: 'Defense',
     metrics: [
       { key: 'rimFgaDefended', column: 'DEF_RIM_FGA', label: 'Rim shots defended', short: 'DFGA', ...each, better: 'high', description: 'Shots at the rim he defended per game.' },
       { key: 'rimFgPctAllowed', column: 'DEF_RIM_FG_PCT', attempts: 'DEF_RIM_FGA', label: 'Rim FG % allowed', short: 'DFG%', ...pct, better: 'low', description: 'Field goal percentage at the rim when he defends. Lower is better.' },

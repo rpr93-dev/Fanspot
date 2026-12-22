@@ -148,6 +148,6 @@ export interface TeamRankingsResponse extends AdvancedMeta {
 }
 
 export interface AdvancedStatsError {
-  error: 'INVALID_PARAM' | 'NO_DATA' | 'ADVANCED_STATS_UNAVAILABLE'
+  error: 'INVALID_PARAM' | 'NOT_ENABLED' | 'NO_DATA' | 'ADVANCED_STATS_UNAVAILABLE'
   message: string
 }

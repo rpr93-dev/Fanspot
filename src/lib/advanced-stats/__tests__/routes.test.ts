@@ -1,9 +1,26 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET as league } from '@/app/api/next-gen-stats/route'
 import { GET as player } from '@/app/api/next-gen-stats/player/route'
 import { GET as rankings } from '@/app/api/team-rankings/route'
 import { NoDataError, NoWeekDataError } from '../dataset'
 import { seasonLabel, withSeason } from '../meta'
+
+beforeEach(() => { vi.stubEnv('NBA_STATS_ENABLED', 'true') })
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
+
+describe('NBA switch', () => {
+  it.each(['', 'false', '1'])('answers 404 without any fetch when set to "%s"', async (value) => {
+    vi.stubEnv('NBA_STATS_ENABLED', value)
+    const fetched = vi.fn()
+    vi.stubGlobal('fetch', fetched)
+    for (const [route, query] of [[league, ''], [player, '&playerId=1'], [rankings, '']] as const) {
+      const res = await route(new Request(`http://localhost/api?sport=nba${query}`))
+      expect(res.status).toBe(404)
+      expect((await res.json()).error).toBe('NOT_ENABLED')
+    }
+    expect(fetched).not.toHaveBeenCalled()
+  })
+})
 
 describe('parameter checks', () => {
   it.each([

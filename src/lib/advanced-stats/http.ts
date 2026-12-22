@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { invalidParam, isValidSeason } from '@/lib/api-validation'
 import { NoDataError } from './dataset'
+import { advancedSport } from './enabled'
 import { currentSeason, FIRST_SEASON, withSeason } from './meta'
 import type { AdvancedMeta, AdvancedSport } from './types'
 
@@ -13,6 +14,9 @@ export async function advancedStatsRoute<T extends AdvancedMeta>(
   const { searchParams } = new URL(request.url)
   const sport = searchParams.get('sport')?.toUpperCase()
   if (sport !== 'NFL' && sport !== 'NBA') return invalidParam('sport must be nfl or nba')
+  if (!advancedSport(sport)) {
+    return NextResponse.json({ error: 'NOT_ENABLED', message: `${sport} advanced stats are turned off` }, { status: 404 })
+  }
 
   const seasonParam = searchParams.get('season')
   const season = seasonParam == null ? null : Number(seasonParam)
