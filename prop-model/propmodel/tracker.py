@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .ledger import parse_iso, read_ledger, utcnow_iso
+from .teams import tracker_team_code
 
 LOCK = threading.Lock()
 TRACKER_FILENAME = "tracker.json"
@@ -743,9 +744,9 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
         gd = pd.to_datetime(w.get("gameday"), errors="coerce")
         day = pd.Timestamp((k - timedelta(hours=5)).date())
         w = w[(gd - day).abs() <= pd.Timedelta(days=1)]
-        tset = {str(t).upper() for t in teams}
+        tset = {tracker_team_code(t) for t in teams}
         team_col = "recent_team" if "recent_team" in w.columns else "team"
-        w = w[w[team_col].astype(str).str.upper().isin(tset)]
+        w = w[w[team_col].map(tracker_team_code).isin(tset)]
         # Several cache files can hold the same season (the file name depends on
         # the season list), so the same player-week may repeat. Repeats that
         # agree are one player; two players with one name, or files that
@@ -769,24 +770,26 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
 
 def snap_participants(cache_dir: Path, kickoff: datetime, teams: set) -> dict:
     """norm_name -> True (offensive snaps > 0) / False (listed, 0 offensive
-    snaps) from the cached nflverse/PFR snap counts for that game. Missing file
+    snaps) from the V6 snap-count cache for that game; ``teams`` are tracker
+    codes. Missing file
     or player => absent (unknown), never assumed."""
     try:
         import pandas as pd
         season = nfl_season(kickoff)
-        path = Path(cache_dir) / "meta" / f"snap_counts_{season}.pkl"
+        path = Path(cache_dir) / "v6" / "snap_counts" / f"{season}.parquet"
         if not path.exists():
             return {}
-        sc = pd.read_pickle(path)
+        sc = pd.read_parquet(path)
         from .schedule import load_schedule
         sched = load_schedule(cache_dir, fetch=False)
         if sched is None:
             return {}
         day = pd.Timestamp((kickoff - timedelta(hours=5)).date())
         g = sched[(sched["gameday"].dt.normalize() == day)
-                  & (sched["home_team"].isin(teams) | sched["away_team"].isin(teams))]
+                  & (sched["home_team"].map(tracker_team_code).isin(teams)
+                     | sched["away_team"].map(tracker_team_code).isin(teams))]
         sc = sc[sc["game_id"].isin(set(g["game_id"]))]
-        sc = sc[sc["team"].astype(str).str.upper().isin(teams)]
+        sc = sc[sc["team"].map(tracker_team_code).isin(teams)]
         out: dict = {}
         counts: dict = {}
         for _, r in sc.iterrows():
