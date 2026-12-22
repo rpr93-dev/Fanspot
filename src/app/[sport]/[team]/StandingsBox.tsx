@@ -184,7 +184,7 @@ export default function StandingsBox({
                         <span className="w-5 text-center shrink-0">#</span>
                         <span className="w-4 shrink-0" />
                         <span className="flex-1">Team</span>
-                        <span className="w-11 text-right shrink-0">{isNhl ? 'W-L-OT' : 'W-L'}</span>
+                        <span className="w-14 text-right shrink-0">{isNhl ? 'W-L-OT' : 'W-L'}</span>
                         {isNhl && <span className="w-8 text-right shrink-0">PTS</span>}
                         {!compact && !isNhl && (
                           <span className="w-10 text-right shrink-0">PCT</span>
@@ -247,7 +247,7 @@ export default function StandingsBox({
 
                               {/* record */}
                               <span
-                                className={`w-11 text-right shrink-0 text-xs tabular-nums ${
+                                className={`w-14 whitespace-nowrap text-right shrink-0 text-xs tabular-nums ${
                                   isMyTeam ? 'text-fs-text font-semibold' : 'text-fs-muted'
                                 }`}
                               >
