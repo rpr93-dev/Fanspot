@@ -168,8 +168,9 @@ class PlayoffsNotTracked(ValueError):
     """NFL playoff games are kept out of the forward evaluation."""
 
 
-# Owner decision pending: V6 is built on regular-season games only. False = no
-# NFL playoff pre-game snapshots and no NFL tracker picks.
+# Owner decision 2026-12-22: V6 is built on regular-season games only, so False =
+# no NFL playoff pre-game snapshots and no NFL tracker picks. Line captures are
+# still taken: the registered QBR experiment includes the 2026 playoffs.
 TRACK_NFL_PLAYOFFS = False
 
 

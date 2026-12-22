@@ -2,8 +2,8 @@
 
 /api/schedule-week serves the playoff rounds as weeks 19-22, so the jobs see
 them from week 17 on, first as TBD @ TBD at midnight Eastern. V6 has only
-regular-season games, so until the owner decides otherwise no snapshot or
-tracker pick is made for them.
+regular-season games, so no snapshot or tracker pick is made for them. Their
+line captures are still taken, for the registered QBR experiment.
 """
 from __future__ import annotations
 
@@ -142,3 +142,15 @@ def test_jobs_do_not_ask_past_the_super_bowl(web, capsys, job):
     job()
     assert [re.search(r"week=(\d+)", p)[1] for p in asked if "&week=" in p] == ["22"]
     assert "failed:" not in capsys.readouterr().out
+
+
+# ── line captures (what the QBR experiment picks from) ──────────────────────
+def test_decided_playoff_games_are_still_captured(web, tmp_path):
+    _, _, posts = web
+    LR.main(["--base", "http://x"], now=NOW)
+    assert [b["team"] for p, b in posts if p == "/api/dk-props"] == ["BUF"]
+    path = tmp_path / "l.json"
+    L.record_lines("BUF", "KC", "20270116", {"kickoff": "2027-01-16T21:30Z", "lines": [
+        {"player": "A", "stat": "rushing_yards", "line": 40.5, "over": -110, "under": -110}]}, path)
+    (game,) = L.read_ledger(path)["games"].values()
+    assert len(game["lines"]) == 1
