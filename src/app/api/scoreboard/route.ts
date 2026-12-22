@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server'
 import { espnSportMap } from '@/lib/providers/espn'
 import { getCached, setCachedChecked, isFresh } from '@/lib/cache/cacheService'
-import { TTL, scheduleTtlFor } from '@/lib/cache/ttl'
+import { scheduleTtlFor } from '@/lib/cache/ttl'
 import { invalidParam, isKnownEspnSport, isValidDate } from '@/lib/api-validation'
-import { todayKey } from '@/lib/models'
 import { espnFetch } from '@/lib/espn-fetch'
 
 /** Fetch one league's scoreboard day from ESPN (raw shape, cached). */
@@ -12,10 +11,9 @@ export async function fetchScoreboardDay(sport: string, date: string): Promise<a
   const key = `scoreboard:${sport.toUpperCase()}:${date}`
   const peek = getCached<any>(key)
   if (peek) {
-    // Gameday-aware TTL: today's board refreshes fast while games are live or
-    // approaching; historical dates are effectively immutable.
-    const ttl = date === todayKey() ? scheduleTtlFor(peek.data?.events) : TTL.SCHEDULE
-    if (isFresh(peek.ts, ttl)) return peek.data
+    // The games decide, not the date: a late West Coast game is still live after
+    // midnight Eastern, on a board that is by then yesterday's.
+    if (isFresh(peek.ts, scheduleTtlFor(peek.data?.events))) return peek.data
   }
   const res = await espnFetch(`https://site.api.espn.com/apis/site/v2/sports/${espnPath}/scoreboard?dates=${encodeURIComponent(date)}`,
     { signal: AbortSignal.timeout(10000) },

@@ -326,7 +326,8 @@ export async function GET(request: Request) {
       console.error('[box-score] Partial extraction error:', e)
     }
 
-    const status = data?.header?.competitions?.[0]?.status?.type
+    const gameStatus = data?.header?.competitions?.[0]?.status
+    const status = gameStatus?.type
     const lastPlay = extractLastPlay(data)
 
     return NextResponse.json({
@@ -341,6 +342,8 @@ export async function GET(request: Request) {
               description: status.description,
               detail: status.detail,
               shortDetail: status.shortDetail,
+              displayClock: gameStatus.displayClock,
+              period: gameStatus.period,
             }
           : null,
       },
