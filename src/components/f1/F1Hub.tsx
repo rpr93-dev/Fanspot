@@ -74,6 +74,11 @@ export function F1Hub({ teamColor = F1_RED }: { teamColor?: string }) {
   const lastRound = rounds.length > 0 ? rounds[rounds.length - 1] : null
   const doneCount = rounds.filter((r) => Date.parse(r.startIso) < now - 3 * 3_600_000).length
 
+  // Between seasons the new calendar is out before the new standings: the table
+  // is then last season's final one, and must say so.
+  const standingsSeason: string = standings?.season ?? season
+  const standingsDone = seasonDone || Number(standingsSeason) < Number(season)
+
   const drivers: any[] = standings?.drivers ?? []
   const ctors: any[] = standings?.constructors ?? []
   const leader = drivers[0] ?? null
@@ -88,7 +93,7 @@ export function F1Hub({ teamColor = F1_RED }: { teamColor?: string }) {
       <section aria-label="Championship and next race" className="grid gap-5 lg:grid-cols-12 items-stretch">
         <div className="lg:col-span-7 min-w-0">
           {leader ? (
-            <LeaderCard leader={leader} second={second} season={season} seasonDone={seasonDone} />
+            <LeaderCard leader={leader} second={second} season={standingsSeason} seasonDone={standingsDone} />
           ) : standingsFailed ? (
             <ErrorState message="Couldn't load the championship." onRetry={reload} />
           ) : (
@@ -161,7 +166,7 @@ export function F1Hub({ teamColor = F1_RED }: { teamColor?: string }) {
           )}
 
           {topCtor ? (
-            <ConstructorLeadCard row={topCtor} team={abbrToTeam.get(topCtor.teamAbbr)} seasonDone={seasonDone} season={season} />
+            <ConstructorLeadCard row={topCtor} team={abbrToTeam.get(topCtor.teamAbbr)} seasonDone={standingsDone} season={standingsSeason} />
           ) : null}
         </div>
       </section>
@@ -171,7 +176,7 @@ export function F1Hub({ teamColor = F1_RED }: { teamColor?: string }) {
         <div className="fs-panel overflow-hidden lg:col-span-7" style={{ '--tint': F1_RED } as React.CSSProperties}>
           <div className="flex items-baseline justify-between px-4 sm:px-5 pt-4 pb-2">
             <h2 className="fs-title text-xl">Drivers&apos; championship</h2>
-            <p className="fs-meta hidden sm:block">{doneCount > 0 ? `After ${doneCount} of ${rounds.length} rounds` : 'Tap for profile'}</p>
+            <p className="fs-meta hidden sm:block">{standingsSeason !== season ? `${standingsSeason} final` : doneCount > 0 ? `After ${doneCount} of ${rounds.length} rounds` : 'Tap for profile'}</p>
           </div>
           <ol className="pb-2 xl:columns-2 xl:gap-0">
             {drivers.map((d: any) => {

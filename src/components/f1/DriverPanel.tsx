@@ -231,7 +231,7 @@ export function DriverPanel({ code }: { code: string }) {
               return (
                 <li key={r.round}>
                   <Link
-                    href={`/f1/round/${r.round}`}
+                    href={`/f1/round/${r.round}?season=${data.season}`}
                     className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-white/[0.03] transition-colors"
                     prefetch={false}
                   >

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
 import { isValidSeason, isValidTeam } from '@/lib/api-validation'
-import { fetchJolpica } from '@/lib/f1-server'
+import { fetchJolpica, fetchJolpicaSeason, hasStandings } from '@/lib/f1-server'
 import { F1_TEAM_ABBR } from '@/lib/f1'
 import { teams } from '@/data/teams'
 
@@ -20,30 +20,30 @@ function abbrToConstructorId(abbr: string): string | null {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
-  const seasonParam = searchParams.get('season') ?? String(new Date().getFullYear())
+  const seasonParam = searchParams.get('season')
   const teamParam = (searchParams.get('team') ?? searchParams.get('id') ?? '').toUpperCase()
   // ?id=f1-mcl style local ids also accepted.
   const abbr = teamParam.startsWith('F1-') ? teamParam.slice(3) : teamParam
   if (!isValidTeam(abbr) || !abbrToConstructorId(abbr)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'team must be a constructor abbr (MCL, FER, …)' }, { status: 400 })
   }
-  if (!isValidSeason(seasonParam)) {
+  if (seasonParam != null && !isValidSeason(seasonParam)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'season must be a 4-digit year' }, { status: 400 })
   }
 
-  const key = `f1:constructor:${seasonParam}:${abbr}`
+  const key = `f1:constructor:${seasonParam ?? 'current'}:${abbr}`
   const cached = getCached<any>(key)
   if (cached && isFresh(cached.ts, TTL_MS)) return NextResponse.json(cached.data)
 
   try {
     // Resolve the Jolpica constructor id (e.g. "mclaren") via the standings
     // feed (one fetch — driverIds/constructorIds are slugs, not abbrs/codes).
-    const standingsJson = await fetchJolpica(`/${encodeURIComponent(seasonParam)}/constructorStandings.json`)
+    const { season, json: standingsJson } = await fetchJolpicaSeason(seasonParam, '/constructorStandings.json', hasStandings)
     const cRows = standingsJson?.MRData?.StandingsTable?.StandingsLists?.[0]?.ConstructorStandings ?? []
     const row = cRows.find((r: any) => (F1_TEAM_ABBR as Record<string, string>)[r?.Constructor?.name ?? ''] === abbr) ?? null
     const cid = row?.Constructor?.constructorId ?? null
     const resultsJson = cid
-      ? await fetchJolpica(`/${encodeURIComponent(seasonParam)}/constructors/${encodeURIComponent(cid)}/results.json`).catch(() => null)
+      ? await fetchJolpica(`/${encodeURIComponent(season)}/constructors/${encodeURIComponent(cid)}/results.json?limit=100`).catch(() => null)
       : null
     const races = resultsJson?.MRData?.RaceTable?.Races ?? []
 
@@ -68,7 +68,7 @@ export async function GET(request: Request) {
     })
 
     const data = {
-      season: seasonParam,
+      season,
       teamAbbr: abbr,
       constructor: row
         ? {

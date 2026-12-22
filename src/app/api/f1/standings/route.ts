@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server'
 import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
 import { isValidSeason } from '@/lib/api-validation'
-import { fetchJolpica } from '@/lib/f1-server'
+import { fetchJolpica, fetchJolpicaSeason, hasStandings } from '@/lib/f1-server'
 import { F1_TEAM_ABBR } from '@/lib/f1'
 
 /**
- * GET /api/f1/standings?season=2026
+ * GET /api/f1/standings?season=2026 (default: the latest season with standings)
  *   Driver + constructor championships normalized with local team abbrs.
  *   Cached 30m (standings only move on race weekends).
  */
@@ -26,20 +26,18 @@ function teamAbbrFor(name: string): string | null {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const seasonParam = searchParams.get('season')
-  const season = seasonParam ?? String(new Date().getFullYear())
-  if (!isValidSeason(season)) {
+  if (seasonParam != null && !isValidSeason(seasonParam)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'season must be a 4-digit year' }, { status: 400 })
   }
 
-  const key = `f1:standings:${season}`
+  const key = `f1:standings:${seasonParam ?? 'current'}`
   const cached = getCached<any>(key)
   if (cached && isFresh(cached.ts, TTL_MS)) return NextResponse.json(cached.data)
 
   try {
-    const [driversJson, constructorsJson] = await Promise.all([
-      fetchJolpica(`/${encodeURIComponent(season)}/driverStandings.json`),
-      fetchJolpica(`/${encodeURIComponent(season)}/constructorStandings.json`),
-    ])
+    // Drivers decide the season, so both tables always come from the same one.
+    const { season, json: driversJson } = await fetchJolpicaSeason(seasonParam, '/driverStandings.json', hasStandings)
+    const constructorsJson = await fetchJolpica(`/${encodeURIComponent(season)}/constructorStandings.json`)
     const dLists = driversJson?.MRData?.StandingsTable?.StandingsLists ?? []
     const cLists = constructorsJson?.MRData?.StandingsTable?.StandingsLists ?? []
     const dRows = dLists[0]?.DriverStandings ?? []

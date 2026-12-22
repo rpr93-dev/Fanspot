@@ -284,3 +284,24 @@ export function fetchDriverWindow(
 export function fetchJolpica(path: string) {
   return getJson(`${JOLPICA}${path}`, 15_000)
 }
+
+/**
+ * A season-keyed Jolpica page. Without an explicit season it means "the season
+ * F1 is currently in": this calendar year once `hasData` says Jolpica has
+ * published it, otherwise the year before. The calendar appears before the
+ * first race and standings only after it, so each page decides for itself.
+ */
+export async function fetchJolpicaSeason(
+  season: string | null,
+  path: string,
+  hasData: (json: any) => boolean,
+): Promise<{ season: string; json: any }> {
+  const year = season ?? String(new Date().getUTCFullYear())
+  const json = await fetchJolpica(`/${encodeURIComponent(year)}${path}`)
+  if (season || hasData(json)) return { season: year, json }
+  const previous = String(Number(year) - 1)
+  return { season: previous, json: await fetchJolpica(`/${previous}${path}`) }
+}
+
+export const hasRaces = (json: any): boolean => (json?.MRData?.RaceTable?.Races ?? []).length > 0
+export const hasStandings = (json: any): boolean => (json?.MRData?.StandingsTable?.StandingsLists ?? []).length > 0
