@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
+from zoneinfo import ZoneInfo
 
 try:
     import fcntl
@@ -70,8 +71,33 @@ def normalize_team(code: str) -> str:
     return code
 
 
-def make_key(team: str, opponent: str, event_date: str) -> str:
-    return f"{normalize_date(event_date)}|{normalize_team(team)}|{normalize_team(opponent)}"
+# Leagues share city codes and dates (CAR@PIT on 2026-12-27 is an NFL and an NHL
+# game), so NHL and MLB keys end in the sport. NFL and NBA keys never do: the
+# trackers and the research archive refer to them. Records stored before this
+# sit under the plain key; these stats, unique to the sport, recognise them.
+# (Mirrored in src/lib/ledgerKey.ts.)
+KEYED_SPORTS = {
+    "NHL": frozenset({"saves", "shots", "goals"}),
+    "MLB": frozenset({"hits", "total_bases", "home_runs", "rbis", "strikeouts"}),
+}
+
+
+def make_key(team: str, opponent: str, event_date: str, sport: Optional[str] = None) -> str:
+    key = f"{normalize_date(event_date)}|{normalize_team(team)}|{normalize_team(opponent)}"
+    sport = str(sport or "").upper()
+    return f"{key}|{sport}" if sport in KEYED_SPORTS else key
+
+
+def _stored_key(games: dict, key: str) -> str:
+    """Where this game's record is, or will be: ``key``, or the plain key of a
+    record of the same sport stored before keys carried it."""
+    plain, _, sport = key.rpartition("|")
+    old = games.get(plain) if sport in KEYED_SPORTS and key not in games else None
+    if not old:
+        return key
+    rows = [r for s in [old.get("pre") or {}] for r in s.get("rows") or []]
+    rows += [r for s in old.get("lines") or [] for r in s.get("lines") or []]
+    return plain if any(r.get("stat") in KEYED_SPORTS[sport] for r in rows if isinstance(r, dict)) else key
 
 
 def utcnow_iso() -> str:
@@ -95,6 +121,12 @@ def normalize_kickoff(value: Any) -> Optional[str]:
     """Canonical UTC ISO kickoff for storage (None when unparseable)."""
     parsed = parse_iso(value)
     return parsed.isoformat() if parsed else None
+
+
+def is_placeholder_kickoff(value: Any) -> bool:
+    """Midnight US Eastern: what ESPN sends while a start time is undecided."""
+    ts = parse_iso(value)
+    return ts is not None and ts.astimezone(ZoneInfo("America/New_York")).strftime("%H:%M") == "00:00"
 
 
 def pre_kickoff_snapshots(game: dict) -> list:
@@ -248,10 +280,10 @@ def write_ledger(data: dict, path: Optional[Path] = None) -> Path:
 
 
 def load_game(team: str, opponent: str, event_date: str,
-              path: Optional[Path] = None) -> Optional[dict]:
+              path: Optional[Path] = None, sport: Optional[str] = None) -> Optional[dict]:
     """Return the stored game record, or None."""
     data = read_ledger(path)
-    return data["games"].get(make_key(team, opponent, event_date))
+    return data["games"].get(_stored_key(data["games"], make_key(team, opponent, event_date, sport)))
 
 
 def _blank_game(team: str, opponent: str, event_date: str) -> dict:
@@ -311,7 +343,7 @@ def _adds_players(old: dict, new: dict) -> bool:
 
 
 def record_pre(team: str, opponent: str, event_date: str, record: dict,
-               path: Optional[Path] = None, once: bool = False) -> dict:
+               path: Optional[Path] = None, once: bool = False, sport: Optional[str] = None) -> dict:
     """Save (or replace) the pre-game projection snapshot for a game.
 
     ``once``: refuse (``SnapshotExists``) to replace a stored snapshot unless
@@ -319,7 +351,7 @@ def record_pre(team: str, opponent: str, event_date: str, record: dict,
     together cannot overwrite each other."""
     if not isinstance(record, dict) or not isinstance(record.get("rows"), list):
         raise ValueError("pre record must be an object with a 'rows' list")
-    key = make_key(team, opponent, event_date)
+    key = make_key(team, opponent, event_date, sport)
     if str(record.get("sport") or "").upper() == "NFL" and not TRACK_NFL_PLAYOFFS:
         day = datetime.strptime(key[:8], "%Y%m%d").replace(hour=12, tzinfo=timezone.utc)
         if is_nfl_playoffs(parse_iso(record.get("kickoff")) or day):
@@ -331,6 +363,7 @@ def record_pre(team: str, opponent: str, event_date: str, record: dict,
     }
     with ledger_lock(path):
         data = read_ledger(path)
+        key = _stored_key(data["games"], key)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         if once and game.get("pre") and not _adds_players(game["pre"], envelope):
             raise SnapshotExists(f"a pre-game snapshot already exists for {key}")
@@ -460,7 +493,7 @@ def _closing_candidate(game: dict) -> Optional[dict]:
 
 
 def record_lines(team: str, opponent: str, event_date: str, record: dict,
-                 path: Optional[Path] = None) -> dict:
+                 path: Optional[Path] = None, sport: Optional[str] = None) -> dict:
     """Append one timestamped book-line snapshot (hourly pre-game refresh).
 
     ``record``: {"lines": [{player, stat, line, book?, over?, under?}, ...],
@@ -480,7 +513,7 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
             raise ValueError(f"bad line row: {r!r}")
         rows.append(coerced)
     kickoff = normalize_kickoff(record.get("kickoff"))
-    key = make_key(team, opponent, event_date)
+    key = make_key(team, opponent, event_date, sport)
     snapshot = {
         "recordedAt": record.get("recordedAt") or utcnow_iso(),
         "source": record.get("source") or "scraper",
@@ -488,14 +521,16 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
     }
     with ledger_lock(path):
         data = read_ledger(path)
+        key = _stored_key(data["games"], key)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         snaps = game.get("lines") or []
         if len(snaps) >= MAX_LINE_SNAPSHOTS:
             snaps = snaps[-(MAX_LINE_SNAPSHOTS - 1):]
         snaps.append(snapshot)
         game["lines"] = snaps
-        # Persist kickoff once (first writer wins; it never changes).
-        if kickoff and not game.get("kickoff"):
+        # Persist kickoff once (first writer wins); only a placeholder is replaced.
+        if kickoff and (not game.get("kickoff") or (
+                is_placeholder_kickoff(game["kickoff"]) and not is_placeholder_kickoff(kickoff))):
             game["kickoff"] = kickoff
         # Pre-final: the newest capture strictly before kickoff doubles as the
         # closing-line candidate. Once frozen, finalLines stays put.
@@ -509,15 +544,16 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
 
 
 def freeze_final_lines(team: str, opponent: str, event_date: str,
-                       path: Optional[Path] = None) -> Optional[dict]:
+                       path: Optional[Path] = None, sport: Optional[str] = None) -> Optional[dict]:
     """Freeze the closing lines: the most recent snapshot before the game ended.
 
     Idempotent — a second call returns the already-frozen snapshot. Returns
     None when no line snapshot exists yet.
     """
-    key = make_key(team, opponent, event_date)
+    key = make_key(team, opponent, event_date, sport)
     with ledger_lock(path):
         data = read_ledger(path)
+        key = _stored_key(data["games"], key)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         current = game.get("finalLines")
         if current and current.get("frozen"):
@@ -532,16 +568,17 @@ def freeze_final_lines(team: str, opponent: str, event_date: str,
 
 
 def record_live(team: str, opponent: str, event_date: str, record: dict,
-                path: Optional[Path] = None) -> dict:
+                path: Optional[Path] = None, sport: Optional[str] = None) -> dict:
     """Append one live in-game stat point. Caps the per-game list."""
     if not isinstance(record, dict) or not isinstance(record.get("rows"), dict):
         raise ValueError("live record must be an object with a 'rows' object")
-    key = make_key(team, opponent, event_date)
+    key = make_key(team, opponent, event_date, sport)
     point = dict(record)
     point["recordedAt"] = record.get("recordedAt") or utcnow_iso()
     is_final = point.get("final") is True or point.get("state") == "post"
     with ledger_lock(path):
         data = read_ledger(path)
+        key = _stored_key(data["games"], key)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         live = game.get("live") or []
         # Idempotent replay: two views (team page + game page) record the same

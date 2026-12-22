@@ -1,4 +1,5 @@
 'use client'
+import { ledgerSport } from '@/lib/ledgerKey'
 import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import { useRosterIds } from '@/hooks/useRosterIds'
 import { apiFetch } from '@/lib/api-base'
@@ -566,7 +567,7 @@ export default function NextGamePanel({
     if (!eventDate) { setLedgerChecked(true); return }
     let cancelled = false
     const [t1, t2] = ledgerPair()
-    apiFetch(`/api/prop-ledger?team=${t1}&opponent=${t2}&eventDate=${eventDate}`, { signal: AbortSignal.timeout(10000) })
+    apiFetch(`/api/prop-ledger?team=${t1}&opponent=${t2}&eventDate=${eventDate}${ledgerSport(sport) ? `&sport=${ledgerSport(sport)}` : ''}`, { signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (!cancelled) { setLedger(j?.game ?? null); setLedgerChecked(true) } })
       .catch(() => { if (!cancelled) setLedgerChecked(true) })
@@ -677,7 +678,7 @@ export default function NextGamePanel({
       apiFetch('/api/prop-ledger', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pre', team: t1, opponent: t2, eventDate, record: { ...meta, rows } }),
+        body: JSON.stringify({ action: 'pre', sport: ledgerSport(sport), team: t1, opponent: t2, eventDate, record: { ...meta, rows } }),
         signal: AbortSignal.timeout(30000),
       })
         .then((res) => res.json().catch(() => null))
@@ -773,7 +774,7 @@ export default function NextGamePanel({
       apiFetch('/api/prop-ledger', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'pre', team: t1, opponent: t2, eventDate, record: { ...meta, rows } }),
+        body: JSON.stringify({ action: 'pre', sport: ledgerSport(sport), team: t1, opponent: t2, eventDate, record: { ...meta, rows } }),
         signal: AbortSignal.timeout(30000),
       })
         .then((res) => res.json().catch(() => null))
@@ -788,7 +789,7 @@ export default function NextGamePanel({
             }))
           } else if (j?.error === 'SNAPSHOT_EXISTS') {
             // Another view won the race — reload so this panel grades too.
-            apiFetch(`/api/prop-ledger?team=${t1}&opponent=${t2}&eventDate=${eventDate}`)
+            apiFetch(`/api/prop-ledger?team=${t1}&opponent=${t2}&eventDate=${eventDate}${ledgerSport(sport) ? `&sport=${ledgerSport(sport)}` : ''}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((gg) => { if (gg?.game) setLedger(gg.game) })
               .catch(() => {})
@@ -903,7 +904,7 @@ export default function NextGamePanel({
     apiFetch('/api/prop-ledger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'live', team: t1, opponent: t2, eventDate, record: point }),
+      body: JSON.stringify({ action: 'live', sport: ledgerSport(sport), team: t1, opponent: t2, eventDate, record: point }),
       signal: AbortSignal.timeout(30000),
     })
       .then((res) => res.json().catch(() => null))
@@ -956,7 +957,7 @@ export default function NextGamePanel({
     apiFetch('/api/prop-ledger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'lines', team: t1, opponent: t2, eventDate, record: { lines: rows, source: 'panel-hourly' } }),
+      body: JSON.stringify({ action: 'lines', sport: ledgerSport(sport), team: t1, opponent: t2, eventDate, record: { lines: rows, source: 'panel-hourly' } }),
       signal: AbortSignal.timeout(30000),
     })
       .then((res) => res.json().catch(() => null))
@@ -979,7 +980,7 @@ export default function NextGamePanel({
     apiFetch('/api/prop-ledger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'finalize', team: t1, opponent: t2, eventDate }),
+      body: JSON.stringify({ action: 'finalize', sport: ledgerSport(sport), team: t1, opponent: t2, eventDate }),
       signal: AbortSignal.timeout(30000),
     })
       .then((res) => res.json().catch(() => null))

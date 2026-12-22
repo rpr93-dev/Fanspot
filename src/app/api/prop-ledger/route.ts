@@ -4,6 +4,7 @@ import os from 'os'
 import fs from 'fs/promises'
 import { MODEL_DIR, PYTHON, runModelCli } from '@/lib/propModel'
 import { gradeGame } from '@/lib/propGrades'
+import { findLedgerGame, ledgerSport } from '@/lib/ledgerKey'
 
 /**
  * Game-day prop ledger (backed by prop-model/propmodel/ledger.py):
@@ -15,6 +16,9 @@ import { gradeGame } from '@/lib/propGrades'
  *        grade: {...} | null }
  *      (reads the JSON file directly — no Python needed; grade is computed
  *      in-process from the frozen closing lines + final actuals)
+ *
+ *      NHL and MLB requests add `sport`, here and in POST bodies: the same
+ *      two city codes can meet in two leagues on one day.
  *
  * POST /api/prop-ledger
  *   { action: 'pre'|'live'|'lines'|'finalize', team, opponent, eventDate, record? }
@@ -79,7 +83,7 @@ export async function GET(request: Request) {
   }
   const ledger = await readLedger()
   if (!ledger) return ledgerUnreadable()
-  const game = ledger.games[key] ?? null
+  const game = findLedgerGame(ledger.games, key, ledgerSport(searchParams.get('sport')))
   return NextResponse.json({ game, grade: game ? gradeGame(game) : null })
 }
 
@@ -164,6 +168,7 @@ export async function POST(request: Request) {
   if (!key) {
     return NextResponse.json({ error: 'team, opponent (1-4 letters) and eventDate (YYYYMMDD) required' }, { status: 400 })
   }
+  const sport = ledgerSport(body?.sport)
   const recordError = validateRecord(action, body?.record)
   if (recordError) {
     return NextResponse.json({ error: 'INVALID_RECORD', message: recordError }, { status: 400 })
@@ -175,7 +180,7 @@ export async function POST(request: Request) {
   if (action === 'pre') {
     const existing = await readLedger()
     if (!existing) return ledgerUnreadable()
-    const prev = existing.games[key]?.pre
+    const prev = findLedgerGame(existing.games, key, sport)?.pre
     if (prev) {
       // Write-once, with one exception: a partial snapshot — one locked while
       // a team's outlook feed was slow or down — may be repaired by a snapshot
@@ -214,6 +219,7 @@ export async function POST(request: Request) {
       '--opponent', opponent,
       '--event-date', date,
     ]
+    if (sport) cliArgs.push('--sport', sport)
     // The check above can race another writer; --once repeats it under the lock.
     if (action === 'pre') cliArgs.push('--once')
     // finalize takes no record body; everything else ships its record via file.

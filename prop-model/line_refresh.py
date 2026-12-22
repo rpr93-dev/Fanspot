@@ -62,6 +62,11 @@ def ledger_pair(g):
     return sorted([a, h])
 
 
+def ledger_sport(g):
+    """Ledger requests name the sport for NHL and MLB only (propmodel.ledger.KEYED_SPORTS)."""
+    return {"sport": g["sport"]} if g["sport"] in ("NHL", "MLB") else {}
+
+
 # ESPN scoreboard league paths for the non-NFL sports (schedule-week is NFL-only).
 SCOREBOARD_SPORTS = {
     "NBA": "basketball/nba",
@@ -219,6 +224,8 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
             continue
         if not (now - dt.timedelta(hours=3) <= kick <= horizon):
             continue
+        if (e.get("competitions") or [{}])[0].get("timeValid") is False:
+            continue  # start time undecided: the date is a midnight placeholder
         pre_games.append(game)
 
 
@@ -398,7 +405,7 @@ def main(argv=None, now=None) -> int:
             led = post(args.base, "/api/prop-ledger",
                        {"action": "lines", "team": t1, "opponent": t2,
                         "eventDate": g["date"],
-                        "record": capture_record(g, rows, "hourly-refresh", sc)},
+                        "record": capture_record(g, rows, "hourly-refresh", sc), **ledger_sport(g)},
                        timeout=60)
             if not led.get("ok"):
                 raise RuntimeError(f"ledger rejected: {led}")
@@ -446,7 +453,7 @@ def main(argv=None, now=None) -> int:
             t1, t2 = ledger_pair(g)
             fin = post(args.base, "/api/prop-ledger",
                        {"action": "finalize", "team": t1, "opponent": t2,
-                        "eventDate": g["date"]},
+                        "eventDate": g["date"], **ledger_sport(g)},
                        timeout=60)
             n = len((fin.get("finalLines") or {}).get("lines") or [])
             print(f"[lines] finalize {tag}: {n} closing lines", flush=True)
