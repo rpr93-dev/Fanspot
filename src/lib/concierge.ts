@@ -295,7 +295,12 @@ export async function buildConciergeContext(
     }
   }
 
-  if (focusKeys.includes('teamStats') || focusKeys.includes('keyMatchups')) {
+  if (focusKeys.includes('recentFormBoth')) {
+    // Our side alone, until the opponent's games are added below.
+    sections['Recent Form (both teams)'] = sections['Recent Form']
+  }
+
+  if (['teamStats', 'keyMatchups', 'recentFormBoth'].some((k) => focusKeys.includes(k))) {
     const schedule = await fetchJson(basePath)
     let oppAbbr: string | null = null
     let gameDate: string | null = null
@@ -366,7 +371,7 @@ export async function buildConciergeContext(
       if (focusKeys.includes('recentFormBoth') && oppCompleted.length > 0) {
         sections['Recent Form (both teams)'] = {
           available: true,
-          data: { opponentRecentForm: oppCompleted },
+          data: { ourRecentForm: sections['Recent Form']?.data ?? null, opponent: oppAbbr, opponentRecentForm: oppCompleted },
         }
       }
     } else {
