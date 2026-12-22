@@ -11,6 +11,7 @@ import { NewsFeed } from '@/components/NewsFeed'
 import { SectionHeader } from '@/components/feedback'
 import { SportHero } from '@/components/SportHero'
 import { fetchCurrentNflWeek } from '@/lib/scheduleWeek'
+import { NFL_WEEKS } from '@/lib/season-types'
 import { normalizeSportKey } from '@/lib/models'
 import { sportTheme } from '@/lib/sportTheme'
 import { F1Hub } from '@/components/f1/F1Hub'
@@ -98,8 +99,8 @@ export default async function SportPage({
   // parseInt (prefix match / NaN) into the schedule board. Garbage falls
   // back to the current week instead of corrupting the view.
   const weekNum = week && /^\d+$/.test(week) ? parseInt(week, 10) : undefined
-  const validWeekNum = weekNum != null && weekNum >= 1 && weekNum <= 18 ? weekNum : undefined
-  const currentWeek = sportKey === 'NFL' ? await fetchCurrentNflWeek() : 1
+  const validWeekNum = weekNum != null && weekNum >= 1 && weekNum <= NFL_WEEKS ? weekNum : undefined
+  const current = sportKey === 'NFL' ? await fetchCurrentNflWeek() : { week: 1, active: false }
   const leagueSlug = sportKey.toLowerCase() as 'nfl' | 'nba' | 'nhl' | 'mlb'
   const leagueTeams = teams.filter((t) => t.sport === sportKey).sort((a, b) => a.name.localeCompare(b.name))
   const copy = SECTION_COPY[sportKey] ?? SECTION_COPY.NFL
@@ -131,7 +132,7 @@ export default async function SportPage({
               tint={theme.accent}
             />
             {sportKey === 'NFL' ? (
-              <WeeklySchedule week={validWeekNum} view={view ?? 'all'} currentWeek={currentWeek} />
+              <WeeklySchedule week={validWeekNum} view={view ?? 'all'} currentWeek={current.week} active={current.active} />
             ) : (
               <GlobalScoreboard sports={[sportKey]} layout="grid" />
             )}

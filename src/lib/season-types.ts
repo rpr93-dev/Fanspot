@@ -43,6 +43,30 @@ export function regularSeasonWeek(event: any): number | null {
   return eventSeasonType(event) === 2 && typeof week === 'number' ? week : null
 }
 
+/** The Pro Bowl. ESPN's summary feed has no game type, so the AFC side gives it away there. */
+export function isAllStarEvent(event: any): boolean {
+  const comp = event?.competitions?.[0]
+  return comp?.type?.abbreviation === 'ALLSTAR'
+    || (comp?.competitors ?? []).some((c: any) => c?.team?.abbreviation === 'AFC')
+}
+
+/** The last regular-season week. Playoff rounds follow as weeks 19-22, as nflverse numbers them. */
+export const NFL_REGULAR_WEEKS = 18
+const NFL_ROUNDS = ['Wild Card', 'Divisional Round', 'Conference Championships', 'Super Bowl']
+export const NFL_WEEKS = NFL_REGULAR_WEEKS + NFL_ROUNDS.length
+
+export function nflWeekLabel(week: number): string {
+  return NFL_ROUNDS[week - NFL_REGULAR_WEEKS - 1] ?? `Week ${week}`
+}
+
+/**
+ * Fanspot week (1-22) for ESPN's season type and week. ESPN restarts at 1 in the playoffs,
+ * and the Super Bowl is week 4 or 5 depending on whether the Pro Bowl has a week of its own.
+ */
+export function nflWeekOf(seasonType: number | null, espnWeek: number): number {
+  return seasonType === 3 ? NFL_REGULAR_WEEKS + Math.min(espnWeek, NFL_ROUNDS.length) : espnWeek
+}
+
 /** NFL season Y spans Aug(Y)-Feb(Y+1); Jan/Feb games belong to season Y-1. */
 export function nflSeasonYear(now: Date = new Date()): number {
   return now.getMonth() + 1 <= 2 ? now.getFullYear() - 1 : now.getFullYear()

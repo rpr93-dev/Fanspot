@@ -21,6 +21,7 @@ export async function GET(request: Request) {
   const season = searchParams.get('season')
   const source = searchParams.get('source')
   const dates = searchParams.get('dates')
+  const seasonType = searchParams.get('seasontype')
 
   if (!sport || !team) {
     return NextResponse.json({ error: 'Missing sport or team' }, { status: 400 })
@@ -34,6 +35,9 @@ export async function GET(request: Request) {
   if (season && !isValidSeason(season)) {
     return invalidParam('season must be a 4-digit year')
   }
+  if (seasonType && !/^[1-3]$/.test(seasonType)) {
+    return invalidParam('seasontype must be 1, 2 or 3')
+  }
   if (dates && !isValidDateRange(dates)) {
     return invalidParam('dates must be YYYYMM or YYYYMMDD, optionally as a start-end range')
   }
@@ -46,13 +50,16 @@ export async function GET(request: Request) {
   let url: string
   if (source === 'scoreboard') {
     url = `https://site.api.espn.com/apis/site/v2/sports/${espnPath}/scoreboard`
-    const params = new URLSearchParams()
+    // ESPN stops at 100 events without a limit; an NBA month has about 200.
+    const params = new URLSearchParams({ limit: '500' })
     if (dates) params.set('dates', dates)
-    const qs = params.toString()
-    if (qs) url += `?${qs}`
+    url += `?${params}`
   } else {
     url = `https://site.api.espn.com/apis/site/v2/sports/${espnPath}/teams/${encodeURIComponent(team.toUpperCase())}/schedule`
-    if (season) url += `?season=${encodeURIComponent(season)}`
+    const params = new URLSearchParams()
+    if (season) params.set('season', season)
+    if (seasonType) params.set('seasontype', seasonType)
+    if (params.size) url += `?${params}`
   }
 
   try {
@@ -63,7 +70,7 @@ export async function GET(request: Request) {
     // live games from the dashboard — a feed cached pre-kickoff still marks
     // the game `pre`, and once its date passes it matches neither the future
     // list nor the live list, so the game vanishes until the cache expires.
-    const key = `schedule:${sport.toUpperCase()}:${team.toUpperCase()}:${season ?? ''}:${source ?? ''}:${dates ?? ''}`
+    const key = `schedule:${sport.toUpperCase()}:${team.toUpperCase()}:${season ?? ''}:${source ?? ''}:${dates ?? ''}:${seasonType ?? ''}`
     const peek = getCached<any>(key)
     if (peek && isFresh(peek.ts, scheduleTtlFor(peek.data?.events))) {
       return NextResponse.json(peek.data, { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } })
@@ -73,6 +80,11 @@ export async function GET(request: Request) {
       throw new EspnStatusError(res.status)
     }
     const data = await res.json()
+    if (source === 'scoreboard' && Array.isArray(data?.events)) {
+      // Callers only read this team's games; a whole month is several MB.
+      data.events = data.events.filter((e: any) =>
+        e?.competitions?.[0]?.competitors?.some((c: any) => c?.team?.abbreviation?.toUpperCase() === team.toUpperCase()))
+    }
     setCached(key, data)
     return NextResponse.json(data, { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } })
   } catch (err) {

@@ -8,7 +8,7 @@
 
 import { teams } from '@/data/teams'
 import { getEspnAbbr } from '@/lib/providers/espn'
-import { regularSeasonWeek } from '@/lib/season-types'
+import { isAllStarEvent, nflWeekLabel, nflWeekOf, regularSeasonWeek } from '@/lib/season-types'
 
 /* ------------------------------------------------------------------ */
 /* Sport                                                               */
@@ -300,7 +300,7 @@ export function normalizeEvent(sport: SportKey, event: any): NormalizedGame | nu
       typeof week?.text === 'string'
         ? week.text
         : typeof week?.number === 'number'
-          ? `Week ${week.number}`
+          ? isAllStarEvent(event) ? 'Pro Bowl' : nflWeekLabel(nflWeekOf(seasonType, week.number))
           : null,
     week: regularSeasonWeek(event),
     seasonType,

@@ -32,13 +32,12 @@ const espnTeamAbbr: Record<string, string> = {
 
 const scoreboardConfig: Record<string, {
   preseasonMonths: number[]
-  postseasonRange: string
   extraCurrentMonths: number[]
 }> = {
-  NFL: { preseasonMonths: [8], postseasonRange: '0101-0228', extraCurrentMonths: [8, 9] },
-  NBA: { preseasonMonths: [10], postseasonRange: '0415-0630', extraCurrentMonths: [7, 10] },
-  NHL: { preseasonMonths: [9, 10], postseasonRange: '0415-0630', extraCurrentMonths: [9, 10] },
-  MLB: { preseasonMonths: [2, 3], postseasonRange: '1001-1105', extraCurrentMonths: [2, 3] },
+  NFL: { preseasonMonths: [8], extraCurrentMonths: [8, 9] },
+  NBA: { preseasonMonths: [10], extraCurrentMonths: [7, 10] },
+  NHL: { preseasonMonths: [9, 10], extraCurrentMonths: [9, 10] },
+  MLB: { preseasonMonths: [2, 3], extraCurrentMonths: [2, 3] },
 }
 
 export function getEspnAbbr(teamId: string, teamAbbreviation: string): string {
@@ -167,16 +166,17 @@ export async function fetchTeamSchedule(
 
     const seasonYears = getSeasonYears(sport, currentYear, month)
 
-    // Fetch all season years in parallel
+    // Fetch all season years in parallel. ESPN's default is the regular season, so
+    // playoff games need their own request.
     const seasonResults = await Promise.all(
-      seasonYears.map(async (year) => {
+      seasonYears.flatMap((year) => [{ year, type: '' }, { year, type: '&seasontype=3' }]).map(async ({ year, type }) => {
         try {
-          const res = await fetch(`${base}/api/schedule?sport=${sport}&team=${abbr}&season=${year}`, {
+          const res = await fetch(`${base}/api/schedule?sport=${sport}&team=${abbr}&season=${year}${type}`, {
             signal: AbortSignal.timeout(10000),
           })
           if (res.ok) {
             const data = await res.json()
-            return { events: (data?.events as EspnEvent[]) ?? [], problem: data.events?.length === 0 ? `ESPN season=${year} returned 0 events` : '' }
+            return { events: (data?.events as EspnEvent[]) ?? [], problem: !type && data.events?.length === 0 ? `ESPN season=${year} returned 0 events` : '' }
           }
           return { events: [], problem: `ESPN season=${year} returned status ${res.status}` }
         } catch {
@@ -258,9 +258,6 @@ export async function fetchTeamSchedule(
         for (const mon of cfg.preseasonMonths) {
           sbTasks.push(fetchScoreboard(`${year}${String(mon).padStart(2, '0')}`, existingIds))
         }
-        const nextYear = year + 1
-        const [startMM, endMM] = cfg.postseasonRange.split('-')
-        sbTasks.push(fetchScoreboard(`${nextYear}${startMM}-${nextYear}${endMM}`, existingIds))
       }
 
       for (const mon of cfg.extraCurrentMonths) {

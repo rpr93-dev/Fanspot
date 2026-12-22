@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
-import { fetchNflWeekEvents, fetchCurrentNflWeek, nflSeasonYear } from '@/lib/scheduleWeek'
+import { fetchNflWeekEvents, fetchCurrentNflWeek } from '@/lib/scheduleWeek'
+import { NFL_WEEKS, nflWeekLabel } from '@/lib/season-types'
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -19,20 +20,21 @@ export async function GET(request: Request) {
   if (seasonParam && !/^\d{4}$/.test(seasonParam)) {
     return NextResponse.json({ error: 'Invalid season, expected YYYY' }, { status: 400 })
   }
-  const season = seasonParam ? parseInt(seasonParam, 10) : nflSeasonYear()
+  const current = await fetchCurrentNflWeek()
+  const season = seasonParam ? parseInt(seasonParam, 10) : current.season
   let weekNum: number
   if (weekParam) {
     weekNum = parseInt(weekParam, 10)
-    if (isNaN(weekNum) || weekNum < 1 || weekNum > 18) {
+    if (isNaN(weekNum) || weekNum < 1 || weekNum > NFL_WEEKS) {
       return NextResponse.json({ error: 'Invalid week for NFL' }, { status: 400 })
     }
   } else {
-    weekNum = await fetchCurrentNflWeek()
+    weekNum = current.week
   }
 
   try {
     const events = await fetchNflWeekEvents(weekNum, season)
-    return NextResponse.json({ week: weekNum, season, sport: 'NFL', events })
+    return NextResponse.json({ week: weekNum, label: nflWeekLabel(weekNum), season, sport: 'NFL', events })
   } catch (err) {
     console.error('[schedule-week] request failed:', err)
     return NextResponse.json({ error: 'SCHEDULE_WEEK_UNAVAILABLE', message: 'Unable to load weekly schedule' }, { status: 500 })

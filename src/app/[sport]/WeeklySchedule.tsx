@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { dispScore, isFinalGame, isLiveGame, isPrimetime } from '@/lib/scheduleWeek'
 import { GameCard, type GameCardPhase } from '@/components/scoreboard/GameCard'
 import { EmptyState, ErrorState } from '@/components/feedback'
+import { NFL_REGULAR_WEEKS, NFL_WEEKS, nflWeekLabel } from '@/lib/season-types'
 
 interface GameEvent {
   id: string
@@ -25,12 +26,15 @@ export default function WeeklySchedule({
   week: weekParam,
   view: viewParam,
   currentWeek,
+  active,
 }: {
   week?: number
   view?: string
   currentWeek: number
+  /** False in the offseason, when no week is "now". */
+  active: boolean
 }) {
-  const week = weekParam && weekParam >= 1 && weekParam <= 18 ? weekParam : currentWeek
+  const week = weekParam && weekParam >= 1 && weekParam <= NFL_WEEKS ? weekParam : currentWeek
   const view = viewParam === 'primetime' ? 'primetime' : 'all'
 
   const [events, setEvents] = useState<GameEvent[] | null>(null)
@@ -88,7 +92,7 @@ export default function WeeklySchedule({
         <div>
           <p className="fs-eyebrow mb-2" style={{ '--tint': '#013369' } as React.CSSProperties}>NFL Schedule</p>
           <h2 className="fs-title text-3xl sm:text-4xl">
-            {week === currentWeek ? 'This Week' : `Week ${week}`}
+            {active && week === currentWeek && week <= NFL_REGULAR_WEEKS ? 'This Week' : nflWeekLabel(week)}
             {liveCount > 0 && (
               <span className="ml-3 inline-flex items-center gap-1.5 align-middle px-2.5 py-1 rounded-full text-xs font-bold tracking-wider bg-fs-red/15 text-fs-red">
                 <span className="w-1.5 h-1.5 rounded-full bg-fs-red animate-pulse" />
@@ -99,19 +103,19 @@ export default function WeeklySchedule({
         </div>
 
         <div className="flex items-center gap-2 fs-scroll-x">
-          {Array.from({ length: 18 }, (_, i) => i + 1).map((w) => (
+          {Array.from({ length: NFL_WEEKS }, (_, i) => i + 1).map((w) => (
             <Link
               key={w}
               href={`/nfl?week=${w}&view=${view}`}
               className={`px-3 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition-all ${
                 week === w
                   ? 'bg-[#013369] text-white shadow-lg'
-                  : w === currentWeek
+                  : active && w === currentWeek
                     ? 'bg-fs-gold/10 text-fs-gold hover:bg-fs-gold/20 hover:text-fs-gold'
                     : 'bg-white/5 text-fs-muted hover:bg-white/10 hover:text-fs-text'
               }`}
             >
-              {w === currentWeek ? `Week ${w} · now` : `Week ${w}`}
+              {active && w === currentWeek ? `${nflWeekLabel(w)} · now` : nflWeekLabel(w)}
             </Link>
           ))}
         </div>
@@ -175,16 +179,15 @@ export default function WeeklySchedule({
               minute: '2-digit',
               timeZone: 'America/New_York',
             })
+            // Until a slot is set ESPN sends midnight Eastern.
+            const kickoffText = comp?.timeValid === false ? `${kickoff.replace(/, [^,]*$/, '')}, time TBD` : `${kickoff} ET`
 
             return (
               <GameCard
                 key={game.id}
                 href={`/nfl/game/${game.id}`}
                 accent="#013369"
-                meta={
-                  game.week?.text ??
-                  (typeof game.week?.number === 'number' ? `Week ${game.week.number}` : 'Game')
-                }
+                meta={nflWeekLabel(week)}
                 phase={phase}
                 statusLabel={phase === 'live' ? detail : status?.shortDetail}
                 away={{
@@ -200,14 +203,14 @@ export default function WeeklySchedule({
                   winner: homeTeam?.winner ?? null,
                 }}
                 liveStatsEventId={isLive ? game.id : null}
-                footer={phase === 'pre' ? <p className="text-xs text-fs-muted">{kickoff} ET</p> : null}
+                footer={phase === 'pre' ? <p className="text-xs text-fs-muted">{kickoffText}</p> : null}
               />
             )
           })}
         </div>
       ) : (
         <EmptyState
-          title={view === 'primetime' ? 'No primetime games this week.' : `No games found for Week ${week}.`}
+          title={view === 'primetime' ? 'No primetime games this week.' : `No games found for ${nflWeekLabel(week)}.`}
           hint="Try another week or switch back to All Games."
         />
       )}

@@ -31,7 +31,7 @@ function normalizeSummaryEvent(sum: any): any | null {
     name: comp.name ?? header.name,
     shortName: comp.shortName ?? header.shortName,
     date: eventDate,
-    week: weekNumber != null ? { number: weekNumber, text: `Week ${weekNumber}` } : undefined,
+    week: weekNumber != null ? { number: weekNumber } : undefined,
     season: { year: header.season?.year, type: seasonType },
     seasonType: seasonType != null ? { type: seasonType, id: String(seasonType) } : undefined,
     competitions: [{

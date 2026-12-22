@@ -1,15 +1,27 @@
 import { scheduleTtlFor } from './cache/ttl'
 import { getCached, setCached, isFresh } from './cache/cacheService'
 import { espnFetch } from './espn-fetch'
+import { isAllStarEvent, NFL_REGULAR_WEEKS, NFL_WEEKS, nflSeasonYear, nflWeekOf } from './season-types'
+
+export { nflSeasonYear }
 
 export const NFL_SCOREBOARD_URL =
   'https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard'
 
-export { nflSeasonYear } from './season-types'
+
+async function fetchEspnWeek(season: number, seasonType: number, week: number): Promise<any[]> {
+  // `dates` picks the season; ESPN ignores `season`.
+  const res = await espnFetch(`${NFL_SCOREBOARD_URL}?dates=${season}&seasontype=${seasonType}&week=${week}`, {
+    signal: AbortSignal.timeout(10000),
+  })
+  if (!res.ok) throw new Error(`ESPN scoreboard error ${res.status}`)
+  const data = await res.json()
+  return (data?.events ?? []) as any[]
+}
 
 /**
- * All games for one NFL week (completed or not) from a single scoreboard
- * call. TTL follows the game clock (scheduleTtlFor): fast while any game is
+ * All games for one NFL week (completed or not); weeks 19-22 are the playoff rounds.
+ * TTL follows the game clock (scheduleTtlFor): fast while any game is
  * live or inside the gameday window so the feed flips pre -> in -> post
  * promptly, slow for quiet weeks. Failed or empty fetches stay uncached.
  */
@@ -18,36 +30,63 @@ export async function fetchNflWeekEvents(week: number, season: number): Promise<
   const peek = getCached<any[]>(key)
   if (peek && isFresh(peek.ts, scheduleTtlFor(peek.data))) return peek.data
 
-  const res = await espnFetch(`${NFL_SCOREBOARD_URL}?week=${week}&season=${season}`, {
-    signal: AbortSignal.timeout(10000),
-  })
-  if (!res.ok) throw new Error(`ESPN scoreboard error ${res.status}`)
-  const data = await res.json()
-  const events = (data?.events ?? []) as any[]
+  let events: any[]
+  if (week <= NFL_REGULAR_WEEKS) {
+    events = await fetchEspnWeek(season, 2, week)
+  } else if (week < NFL_WEEKS) {
+    events = await fetchEspnWeek(season, 3, week - NFL_REGULAR_WEEKS)
+  } else {
+    // The Super Bowl is ESPN's week 5 when the Pro Bowl takes week 4, else week 4.
+    events = await fetchEspnWeek(season, 3, 5)
+    if (events.length === 0) events = await fetchEspnWeek(season, 3, 4)
+    events = events.filter((e) => !isAllStarEvent(e))
+  }
   if (events.length > 0) setCached(key, events)
   return events
 }
 
+export interface CurrentNflWeek {
+  season: number
+  /** 1-18, then 19-22 for the playoff rounds. */
+  week: number
+  /** False before Week 1 and after the Super Bowl, when no week is "this week". */
+  active: boolean
+}
+
 /**
- * The league's current week number (1 during Week 1, ...) from the default
- * scoreboard window. Hourly cache — the week number only advances once a
+ * The league's current week from the default scoreboard window. Before the season that is
+ * Week 1; after it, the Super Bowl. Hourly cache: the week only advances once a
  * week; game-level freshness is handled per-week by fetchNflWeekEvents.
  */
-export async function fetchCurrentNflWeek(): Promise<number> {
+export async function fetchCurrentNflWeek(): Promise<CurrentNflWeek> {
   const key = 'nfl:current-week'
-  const peek = getCached<number>(key)
+  const peek = getCached<CurrentNflWeek>(key)
   if (peek && isFresh(peek.ts, 3_600_000)) return peek.data
+  const fallback = { season: nflSeasonYear(), week: 1, active: false }
   try {
     const res = await espnFetch(NFL_SCOREBOARD_URL, { signal: AbortSignal.timeout(10000) })
-    if (!res.ok) return 1
-    const data = await res.json()
-    const week = data?.week?.number
-    const n = typeof week === 'number' && week >= 1 ? week : 1
-    setCached(key, n)
-    return n
+    if (!res.ok) return fallback
+    const current = currentNflWeek(await res.json())
+    setCached(key, current)
+    return current
   } catch {
-    return 1
+    return fallback
   }
+}
+
+/** Exported for tests. Outside the season ESPN sends no week, or its "Off Season" type 4. */
+export function currentNflWeek(scoreboard: any, now: Date = new Date()): CurrentNflWeek {
+  const league = scoreboard?.leagues?.[0]?.season
+  const phase = scoreboard?.season ?? scoreboard?.events?.[0]?.season
+  const season = phase?.year ?? league?.year ?? nflSeasonYear(now)
+  const type = phase?.type ?? null
+  const week = scoreboard?.week?.number
+  if ((type === 2 || type === 3) && typeof week === 'number' && week >= 1) {
+    return { season, week: nflWeekOf(type, week), active: true }
+  }
+  // ESPN stays on the finished season until the next one's August start.
+  const over = league?.endDate != null && now.getTime() > new Date(league.endDate).getTime()
+  return { season, week: over ? NFL_WEEKS : 1, active: false }
 }
 
 export const gameStatus = (event: any) => event?.competitions?.[0]?.status?.type
