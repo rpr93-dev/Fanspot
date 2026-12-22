@@ -74,6 +74,11 @@ describe('enrichFromEspn projection season', () => {
     expect(board.rows.map((r) => r.name)).toEqual(['Jahmyr Gibbs', 'Joe Burrow'])
   })
 
+  it('still hands the prop model the older projection', () => {
+    expect(projections.get('s-1')?.modelProjection.points).toBe(107.5)
+    expect(projections.get('s-2')?.modelProjection.points).toBe(63.7)
+  })
+
   it("keeps this season's weekly projections apart from the season figure", () => {
     expect(projections.get('s-4')?.projection.points).toBe(58.7)
     expect(projections.get('s-4')?.projection.weekly).toEqual({ 16: 19.5, 17: 20.4 })

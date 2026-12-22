@@ -138,6 +138,8 @@ export async function fetchEspnPage(
 export interface EspnProjectionEntry {
   canonical: CanonicalPlayer
   projection: PlayerProjection
+  /** Prop-model input only; see UnifiedPlayer.modelProjection. */
+  modelProjection: PlayerProjection
   seasonActuals?: { points: number; stats: Record<string, number>; seasonId: number }
   adp: PlayerAdp
   rankings: PlayerRankings
@@ -208,6 +210,29 @@ export async function enrichFromEspn(
   return processEspnPlayers(deduped, ctx, season)
 }
 
+type EspnStat = NonNullable<RawEspnPlayer['player']['stats']>[number]
+
+/** The newest season-long projection in `stats`, else the newest season's weekly ones added up. */
+function newestProjection(stats: EspnStat[]): PlayerProjection | undefined {
+  const projected = stats.filter((s) => s.statSourceId === 1)
+  const seasonLong = projected
+    .filter((s) => s.statSplitTypeId === 0)
+    .sort((a, b) => b.seasonId - a.seasonId)[0]
+  if (seasonLong) {
+    return { points: seasonLong.appliedTotal ?? 0, stats: seasonLong.stats ?? {}, source: 'espn' }
+  }
+  const weekly = projected.filter((s) => s.statSplitTypeId === 1)
+  const latest = Math.max(...weekly.map((s) => s.seasonId))
+  const weeks = weekly.filter((s) => s.seasonId === latest)
+  const points = weeks.reduce((sum, s) => sum + (s.appliedTotal || 0), 0)
+  if (points <= 0) return undefined
+  const merged: Record<string, number> = {}
+  for (const w of weeks) {
+    for (const [k, v] of Object.entries(w.stats ?? {})) merged[k] = (merged[k] || 0) + v
+  }
+  return { points, stats: merged, source: 'espn' }
+}
+
 function processEspnPlayers(
   rawPlayers: RawEspnPlayer[],
   ctx: MatchContext,
@@ -261,30 +286,13 @@ function processEspnPlayers(
     // Only the requested season counts. ESPN lists last season's projections too, and
     // falling back to them priced unsigned players at a full season of points while
     // everyone else's in-season figure covers only the games left.
-    const projected = allStats.filter((s) => s.statSourceId === 1 && s.seasonId === season)
-    const seasonProjection = projected.find((s) => s.statSplitTypeId === 0)
-    const weeks = projected.filter((s) => s.statSplitTypeId === 1)
-
-    let projection: PlayerProjection | undefined
-    if (seasonProjection) {
-      projection = {
-        points: seasonProjection.appliedTotal ?? 0,
-        stats: seasonProjection.stats ?? {},
-        source: 'espn',
-      }
-    } else {
-      const totalPoints = weeks.reduce((sum, s) => sum + (s.appliedTotal || 0), 0)
-      if (totalPoints > 0) {
-        const mergedStats: Record<string, number> = {}
-        for (const w of weeks) {
-          for (const [k, v] of Object.entries(w.stats ?? {})) mergedStats[k] = (mergedStats[k] || 0) + v
-        }
-        projection = { points: totalPoints, stats: mergedStats, source: 'espn' }
-      }
-    }
+    const seasonStats = allStats.filter((s) => s.seasonId === season)
+    const projection = newestProjection(seasonStats)
     if (projection) {
       projection.weekly = Object.fromEntries(
-        weeks.filter((s) => s.scoringPeriodId).map((s) => [s.scoringPeriodId, s.appliedTotal ?? 0]),
+        seasonStats
+          .filter((s) => s.statSourceId === 1 && s.statSplitTypeId === 1 && s.scoringPeriodId)
+          .map((s) => [s.scoringPeriodId, s.appliedTotal ?? 0]),
       )
     }
 
@@ -310,6 +318,7 @@ function processEspnPlayers(
     projections.set(master.sleeperId, {
       canonical: master,
       projection: projection ?? { points: 0, stats: {}, source: 'espn' },
+      modelProjection: newestProjection(allStats) ?? { points: 0, stats: {}, source: 'espn' },
       seasonActuals,
       adp,
       rankings,

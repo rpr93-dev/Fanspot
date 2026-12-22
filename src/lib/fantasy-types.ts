@@ -131,6 +131,8 @@ export interface FantasyPlayerEnriched extends EspnFantasyPlayer {
     stats: Record<string, number>
     weekly?: Record<number, number>
   }
+  /** Prop-model input only; see UnifiedPlayer.modelProjection. */
+  modelProjection?: { points: number; stats: Record<string, number> }
   seasonActuals?: {
     points: number
     stats: Record<string, number>

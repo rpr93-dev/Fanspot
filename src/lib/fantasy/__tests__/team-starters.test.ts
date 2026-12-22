@@ -143,4 +143,11 @@ describe('pickTeamStarters', () => {
     const qb = pickTeamStarters(roster, 'kc').find((p) => p.pos === 'QB')
     expect(qb?.player?.name).toBe('Actual')
   })
+
+  it('ranks on the frozen model projection, not the displayed one', () => {
+    const rested = player({ name: 'No 2026 Projection', pos: 'TE', team: 'KC', percentStarted: 5, projectedPoints: 0 })
+    rested.modelProjection = { points: 120, stats: {} }
+    const other = player({ name: 'Other', pos: 'TE', team: 'KC', percentStarted: 5, projectedPoints: 20 })
+    expect(pickTeamStarters([rested, other], 'KC').find((p) => p.pos === 'TE')?.player?.name).toBe('No 2026 Projection')
+  })
 })

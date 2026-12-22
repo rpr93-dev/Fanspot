@@ -73,7 +73,7 @@ export async function GET(
         player: {
           playerId: pick.player.playerId,
           name: pick.player.name,
-          projectedPoints: Math.round(pick.player.projectedPoints),
+          projectedPoints: Math.round(p.projection?.points ?? 0),
           weekPoints: weekPoints != null ? Math.round(weekPoints * 10) / 10 : undefined,
           statLine: formatProjStats(p),
           depthChartOrder: pick.player.depthChartOrder,

@@ -84,6 +84,11 @@ export interface UnifiedPlayer {
   canonical: CanonicalPlayer
 
   projection?: PlayerProjection
+  /**
+   * Newest ESPN projection of any season. Only the prop model reads it (starter picks and
+   * priors): its inputs stay as they were in 656448e while the forward evaluation runs.
+   */
+  modelProjection?: PlayerProjection
   seasonActuals?: {
     points: number
     stats: Record<string, number>

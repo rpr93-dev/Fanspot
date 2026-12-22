@@ -39,6 +39,9 @@ function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined
 }
 
+/** These picks are the prop model's lineup, so they rank on its frozen projection, not the displayed one. */
+const modelPoints = (p: FantasyPlayerEnriched) => (p.modelProjection ?? p.projection)?.points ?? 0
+
 function toCandidate(p: FantasyPlayerEnriched): StarterCandidate {
   const sleeper = p.sleeper as Record<string, unknown> | undefined
   return {
@@ -48,7 +51,7 @@ function toCandidate(p: FantasyPlayerEnriched): StarterCandidate {
     depthChartOrder: num(sleeper?.depth_chart_order),
     percentStarted: p.player.ownership?.percentStarted ?? 0,
     percentOwned: p.player.ownership?.percentOwned ?? 0,
-    projectedPoints: p.projection?.points ?? 0,
+    projectedPoints: modelPoints(p),
   }
 }
 
@@ -124,7 +127,7 @@ export function pickTeamStarters(
       }
     }
 
-    const maxProj = Math.max(...group.map((p) => p.projection?.points ?? 0), 0)
+    const maxProj = Math.max(...group.map(modelPoints), 0)
     const ranked = group
       .map((p) => {
         const c = toCandidate(p)

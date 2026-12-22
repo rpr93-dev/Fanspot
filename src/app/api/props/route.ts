@@ -213,7 +213,7 @@ interface ProjectedLine {
 }
 
 function projectedLinesFor(player: UnifiedPlayer, teamAbbr: string, multiplier: number): ProjectedLine | null {
-  const stats = player.projection?.stats ?? {}
+  const stats = player.modelProjection?.stats ?? {}
   const pos = player.canonical.position
   const team = canonicalTeamAbbr('NFL', (player.proTeamAbbr ?? player.canonical.team ?? ''))
   if (team !== canonicalTeamAbbr('NFL', teamAbbr)) return null
@@ -291,7 +291,7 @@ async function buildProjectedLines(
       if (ra !== rb) return ra - rb
       const ptsOf = (name: string) => {
         const p = players.find((x) => x.canonical.fullName === name)
-        return p?.projection?.points ?? 0
+        return p?.modelProjection?.points ?? 0
       }
       return ptsOf(b.name) - ptsOf(a.name)
     })

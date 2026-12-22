@@ -163,6 +163,7 @@ async function buildUnifiedDatabaseInternal(options: BuildOptions = {}): Promise
       const espnEntry = espnResult.projections.get(canonical.sleeperId)
       if (espnEntry) {
         player.projection = espnEntry.projection
+        player.modelProjection = espnEntry.modelProjection
         player.seasonActuals = espnEntry.seasonActuals
         player.adp = espnEntry.adp
         player.rankings = espnEntry.rankings
@@ -343,6 +344,7 @@ export function unifiedToFantasyPlayerEnriched(
     projection: unified.projection
       ? { points: unified.projection.points, stats: unified.projection.stats, weekly: unified.projection.weekly }
       : undefined,
+    modelProjection: unified.modelProjection,
     sleeper: sleeperData,
     vegas: unified.vegas?.teamImpliedPoints != null ? unified.vegas : undefined,
     seasonActuals: unified.seasonActuals
