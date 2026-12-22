@@ -1,10 +1,11 @@
 'use client'
 import { apiFetch } from '@/lib/api-base'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import {
+  gamePollMs,
   relevanceSort,
   shiftDateKey,
   todayKey,
@@ -34,6 +35,7 @@ import { GamePreviewSections, PreviewHeader, useGamePreview, useStandings, flatT
  */
 
 const TEAM_SPORTS = SPORT_KEYS.filter((s) => s !== 'F1') as SportKey[]
+const MIN_POLL_MS = 60_000
 const gameKey = (g: NormalizedGame) => `${SPORT_SLUGS[g.sport]}-${g.id}`
 const isFinal = (g: NormalizedGame) => g.status.phase === 'final'
 
@@ -67,6 +69,10 @@ export function TonightDesk() {
   const [games, setGames] = useState<NormalizedGame[] | null>(null)
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
+  /** Leagues whose feed failed, so their games are missing rather than not scheduled. */
+  const [missing, setMissing] = useState<SportKey[]>([])
+  const dateRef = useRef(date)
+  dateRef.current = date
   const { favoriteAbbrs, hydrated } = useFavorites()
 
   const load = useCallback(async () => {
@@ -75,22 +81,32 @@ export function TonightDesk() {
       const res = await apiFetch(`/api/scoreboard/multi?date=${date}`, { cache: 'no-store' })
       if (!res.ok) throw new Error(String(res.status))
       const json = await res.json()
-      setGames(TEAM_SPORTS.flatMap((s) => json?.leagues?.[s] ?? []))
+      // The reader has moved to another day since: this answer is not for it.
+      if (dateRef.current !== date) return
+      const down = TEAM_SPORTS.filter((s) => json?.errors?.[s])
+      // A league that failed on a refresh keeps the games already on screen.
+      setGames((prev) => TEAM_SPORTS.flatMap((s) => (down.includes(s) ? (prev ?? []).filter((g) => g.sport === s) : json?.leagues?.[s] ?? [])))
+      setMissing(down)
       setLoadedFor(date)
       setFailed(false)
     } catch {
-      setFailed(true)
+      if (dateRef.current === date) setFailed(true)
     }
   }, [date])
 
   useEffect(() => {
     setGames(null)
+    setMissing([])
+    setFailed(false)
     void load()
   }, [load])
 
   useLivePoll(
     load,
-    () => (games?.some((g) => g.status.phase === 'live') ? 30_000 : 5 * 60_000),
+    () => {
+      if (games?.some((g) => g.status.phase === 'live')) return 30_000
+      return Math.max(MIN_POLL_MS, Math.min(5 * 60_000, ...(games ?? []).map((g) => gamePollMs(g) ?? Infinity)))
+    },
     [load, games != null],
   )
 
@@ -148,6 +164,8 @@ export function TonightDesk() {
             {[0, 1, 2, 3, 4].map((i) => <div key={i} className="fs-skeleton h-[4.6rem]" />)}
           </div>
         )
+      ) : shown.length === 0 && missing.length > 0 ? (
+        <ErrorState message={`Couldn't load the ${missing.join(', ')} games for this day.`} onRetry={() => void load()} />
       ) : shown.length === 0 ? (
         <p className="text-fs-muted-2 py-6">No games on this day. Use the arrows to try another.</p>
       ) : (
@@ -164,6 +182,12 @@ export function TonightDesk() {
           ))}
         </ol>
       )}
+      {games && shown.length > 0 && (failed || missing.length > 0) && (
+        <div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-fs-gold">
+          <span>{failed ? 'Scores may be out of date.' : `Couldn't load ${missing.join(', ')} just now.`}</span>
+          <button type="button" className="fs-btn" onClick={() => void load()}>Retry</button>
+        </div>
+      )}
     </aside>
   )
 
@@ -173,7 +197,7 @@ export function TonightDesk() {
       <section className="tn-main min-w-0" aria-live="polite">
         {selected ? (
           <GamePreviewPanel key={gameKey(selected)} game={selected} date={date} />
-        ) : games && loadedFor === date ? (
+        ) : games?.length === 0 && missing.length > 0 ? null : games && loadedFor === date ? (
           <Overview games={all} date={date} today={today} />
         ) : (
           <div className="fs-skeleton h-64" aria-hidden="true" />
