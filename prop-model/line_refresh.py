@@ -47,6 +47,8 @@ GET_TIMEOUT = 60
 MAX_RETRIES = 8
 PACING_SECONDS = 0.4
 
+NFL_LAST_WEEK = 22  # /api/schedule-week: 1-18, then the playoff rounds as 19-22
+
 # NFL ledger keys use the fantasy abbreviations (the panel's ledgerPair); ESPN
 # differs only for Washington. Without this the hourly snapshots for WSH games
 # were banked under a key the game page never reads.
@@ -196,8 +198,8 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
             continue
         comps = (e.get("competitions") or [{}])[0].get("competitors") or []
         abbr = {c.get("homeAway"): (c.get("team") or {}).get("abbreviation") for c in comps}
-        if not abbr.get("away") or not abbr.get("home"):
-            continue
+        if not abbr.get("away") or not abbr.get("home") or "TBD" in abbr.values():
+            continue  # TBD: an undecided playoff matchup
         key = f"{sport}:{e['id']}"
         if key in seen:
             continue
@@ -358,7 +360,7 @@ def main(argv=None, now=None) -> int:
     if board:
         boards = [board]
         if isinstance(board.get("week"), int):
-            for w in (board["week"] + 1, board["week"] + 2):
+            for w in range(board["week"] + 1, min(board["week"] + 2, NFL_LAST_WEEK) + 1):
                 try:
                     boards.append(get(args.base, f"/api/schedule-week?sport=NFL&week={w}", timeout=60))
                 except Exception as e:

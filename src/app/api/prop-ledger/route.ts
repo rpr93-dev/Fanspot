@@ -224,6 +224,9 @@ export async function POST(request: Request) {
     const { stdout } = await runModelCli(cliArgs)
     const result = JSON.parse(stdout)
     if (result?.error === 'SNAPSHOT_EXISTS') return snapshotExists()
+    if (result?.error === 'NFL_PLAYOFFS_NOT_TRACKED') {
+      return NextResponse.json({ error: result.error, message: 'NFL playoff games are not tracked' }, { status: 409 })
+    }
     if (action === 'finalize') {
       // { ok: true, finalLines } — no recordedAt on a freeze.
       if (!result?.ok) throw new Error('ledger CLI rejected the finalize')

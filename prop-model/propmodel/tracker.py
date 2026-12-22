@@ -55,7 +55,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from .ledger import FileLock as _FileLock, StoreCorrupt, durable_write, parse_iso, read_ledger, utcnow_iso
+from .ledger import (
+    TRACK_NFL_PLAYOFFS, FileLock as _FileLock, StoreCorrupt, durable_write, is_nfl_playoffs, parse_iso, read_ledger,
+    utcnow_iso,
+)
 from .teams import tracker_team_code
 
 LOCK = threading.Lock()
@@ -416,6 +419,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     summary = {"gameKey": game_key, "created": 0, "existing": 0, "unpriced": 0, "skipped": None}
     if kickoff is None:
         summary["skipped"] = "kickoff_unknown"
+        return summary
+    if is_nfl_playoffs(kickoff) and not TRACK_NFL_PLAYOFFS:
+        summary["skipped"] = "nfl_playoffs_not_tracked"
         return summary
     if not pre or predicted_at is None:
         summary["skipped"] = "no_prediction_snapshot"

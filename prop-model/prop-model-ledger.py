@@ -30,6 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from propmodel.ledger import (  # noqa: E402
+    PlayoffsNotTracked,
     SnapshotExists,
     freeze_final_lines,
     grade_game,
@@ -81,8 +82,9 @@ def main(argv=None) -> int:
         try:
             out = record_pre(args.team, args.opponent, args.event_date,
                              read_record_file(args.data), ledger, once=args.once)
-        except SnapshotExists as e:
-            print(json.dumps({"ok": False, "error": "SNAPSHOT_EXISTS", "message": str(e)}))
+        except (SnapshotExists, PlayoffsNotTracked) as e:
+            code = "SNAPSHOT_EXISTS" if isinstance(e, SnapshotExists) else "NFL_PLAYOFFS_NOT_TRACKED"
+            print(json.dumps({"ok": False, "error": code, "message": str(e)}))
             return 0
         print(json.dumps({"ok": True, "rows": len(out["rows"]),
                           "recordedAt": out["recordedAt"]}))

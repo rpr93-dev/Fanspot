@@ -242,3 +242,19 @@ describe('ledger file problems', () => {
     expect(calls[0]).toContain('--once')
   })
 })
+
+describe('NFL playoffs', () => {
+  it('a snapshot the ledger does not track is a 409 with its own code, not a failure', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/propModel', () => ({
+      MODEL_DIR: '/fake/prop-model', PYTHON: '/fake/venv/python',
+      runModelCli: async () => ({ stdout: '{"ok": false, "error": "NFL_PLAYOFFS_NOT_TRACKED", "message": "x"}' }),
+    }))
+    vi.doMock('fs/promises', () => ({ default: {
+      readFile: async () => '{"games":{}}', access: async () => {}, mkdtemp: async () => '/tmp/x', writeFile: async () => {}, rm: async () => {},
+    } }))
+    const res = await (await import('@/app/api/prop-ledger/route')).POST(postJson({ ...preBody, eventDate: '20270116' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('NFL_PLAYOFFS_NOT_TRACKED')
+  })
+})

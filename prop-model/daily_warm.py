@@ -19,7 +19,7 @@ import json
 import sys
 import urllib.request
 
-from line_refresh import not_posted
+from line_refresh import NFL_LAST_WEEK, not_posted
 
 SCOREBOARD_SPORTS = {
     "NBA": "basketball/nba",
@@ -65,7 +65,7 @@ def main() -> int:
     def consider(event_id, kick, away, home, date, sport, kickoff):
         if not (now - dt.timedelta(hours=3) <= kick <= horizon):
             return
-        if not away or not home:
+        if not away or not home or "TBD" in (away, home):  # TBD: an undecided playoff matchup
             return
         key = (sport, str(event_id))
         if key in seen:
@@ -90,7 +90,7 @@ def main() -> int:
         # Sweep the next two weeks too: imminent games (e.g. Friday) often belong
         # to the following slate, which the current-week feed doesn't include.
         if isinstance(cur_week, int):
-            for w in (cur_week + 1, cur_week + 2):
+            for w in range(cur_week + 1, min(cur_week + 2, NFL_LAST_WEEK) + 1):
                 try:
                     boards.append(get(args.base, f"/api/schedule-week?sport=NFL&week={w}", timeout=60))
                 except Exception as e:

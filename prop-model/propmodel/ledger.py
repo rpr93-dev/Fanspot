@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -130,6 +130,26 @@ class StoreCorrupt(RuntimeError):
 
 class SnapshotExists(ValueError):
     """A pre-game snapshot is already stored for this game."""
+
+
+class PlayoffsNotTracked(ValueError):
+    """NFL playoff games are kept out of the forward evaluation."""
+
+
+# Owner decision pending: V6 is built on regular-season games only. False = no
+# NFL playoff pre-game snapshots and no NFL tracker picks.
+TRACK_NFL_PLAYOFFS = False
+
+
+def is_nfl_playoffs(when: datetime) -> bool:
+    """The regular season ends on the 18th weekend after Labor Day (the first
+    Monday of September); the Wild Card round starts the Saturday after."""
+    day = (when - timedelta(hours=5)).date()  # US Eastern
+    if day.month > 2:
+        return False
+    sept1 = date(day.year - 1, 9, 1)
+    labor_day = sept1 + timedelta(days=-sept1.weekday() % 7)
+    return day > labor_day + timedelta(days=128)  # Wednesday after week 18
 
 
 class FileLock:
@@ -300,6 +320,10 @@ def record_pre(team: str, opponent: str, event_date: str, record: dict,
     if not isinstance(record, dict) or not isinstance(record.get("rows"), list):
         raise ValueError("pre record must be an object with a 'rows' list")
     key = make_key(team, opponent, event_date)
+    if str(record.get("sport") or "").upper() == "NFL" and not TRACK_NFL_PLAYOFFS:
+        day = datetime.strptime(key[:8], "%Y%m%d").replace(hour=12, tzinfo=timezone.utc)
+        if is_nfl_playoffs(parse_iso(record.get("kickoff")) or day):
+            raise PlayoffsNotTracked(f"{key} is an NFL playoff game; these are not tracked")
     envelope = {
         "recordedAt": record.get("recordedAt") or utcnow_iso(),
         "rows": record["rows"],
