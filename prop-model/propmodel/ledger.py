@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
+from zoneinfo import ZoneInfo
 
 try:
     import fcntl
@@ -95,6 +96,12 @@ def normalize_kickoff(value: Any) -> Optional[str]:
     """Canonical UTC ISO kickoff for storage (None when unparseable)."""
     parsed = parse_iso(value)
     return parsed.isoformat() if parsed else None
+
+
+def is_placeholder_kickoff(value: Any) -> bool:
+    """Midnight US Eastern: what ESPN sends while a start time is undecided."""
+    ts = parse_iso(value)
+    return ts is not None and ts.astimezone(ZoneInfo("America/New_York")).strftime("%H:%M") == "00:00"
 
 
 def pre_kickoff_snapshots(game: dict) -> list:
@@ -494,8 +501,9 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
             snaps = snaps[-(MAX_LINE_SNAPSHOTS - 1):]
         snaps.append(snapshot)
         game["lines"] = snaps
-        # Persist kickoff once (first writer wins; it never changes).
-        if kickoff and not game.get("kickoff"):
+        # Persist kickoff once (first writer wins); only a placeholder is replaced.
+        if kickoff and (not game.get("kickoff") or (
+                is_placeholder_kickoff(game["kickoff"]) and not is_placeholder_kickoff(kickoff))):
             game["kickoff"] = kickoff
         # Pre-final: the newest capture strictly before kickoff doubles as the
         # closing-line candidate. Once frozen, finalLines stays put.

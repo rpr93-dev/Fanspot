@@ -219,6 +219,8 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
             continue
         if not (now - dt.timedelta(hours=3) <= kick <= horizon):
             continue
+        if (e.get("competitions") or [{}])[0].get("timeValid") is False:
+            continue  # start time undecided: the date is a midnight placeholder
         pre_games.append(game)
 
 
