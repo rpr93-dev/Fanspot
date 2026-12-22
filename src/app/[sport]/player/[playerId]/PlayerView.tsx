@@ -1,7 +1,7 @@
 'use client'
 import { apiFetch } from '@/lib/api-base'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { sportConfig } from '@/data/teams'
 import { FavoriteButton } from '@/components/FavoriteButton'
@@ -42,7 +42,7 @@ interface PlayerPayload {
     status: string | null
   }
   season: { year: number; categories: StatCategory[] } | null
-  headline: { category: string | null; keys: { key: string; label: string }[] }
+  headline: { keys: { key: string; label: string; value: string | null }[] }
   careerSums: { range: [number, number] | null; sums: Record<string, string> }
   pastSeasons: { season: number; summary: Record<string, string> }[]
 }
@@ -83,53 +83,6 @@ function StatGuide({ items }: { items: { key: string; label: string }[] }) {
       ) : null}
     </div>
   )
-}
-
-/** Goalie-flavored categories — never the default for skaters. */
-function isGoalieCategory(name: string): boolean {
-  const n = name.toLowerCase().replace(/\s/g, '')
-  return n === 'goaltending' || n === 'goalie'
-}
-
-/** Most relevant category for the key-stats strip (passing for QBs, ...). */
-function keyCategory(season: StatCategory[] | null, position: string | null): StatCategory | null {  if (!season || season.length === 0) return null
-  const pos = (position ?? '').toUpperCase()
-  const byName = (n: string) => season.find((c) => c.name.toLowerCase() === n)
-  if (pos === 'QB') return byName('passing') ?? season[0]
-  if (['RB', 'FB'].includes(pos)) return byName('rushing') ?? season[0]
-  if (['WR', 'TE'].includes(pos)) return byName('receiving') ?? season[0]
-  if (['P', 'SP', 'RP', 'CP'].includes(pos)) return byName('pitching') ?? season[0]
-  if (pos === 'G') return byName('goaltending') ?? byName('goalie') ?? season[0]
-  // NHL skaters: default to offensive output, never goalie stats (ESPN can
-  // list a goalie-flavored "defensive" category first for centers).
-  if (['C', 'LW', 'RW', 'D'].includes(pos)) {
-    return (
-      byName('offensive') ??
-      season.find((c) => c.name.toLowerCase() !== 'general' && !isGoalieCategory(c.name)) ??
-      season[0]
-    )
-  }
-  return season.find((c) => c.name.toLowerCase() !== 'general') ?? season[0]
-}
-
-/** Order leftover categories so position-relevant ones sort first. */
-const CATEGORY_RELEVANCE: Record<string, string[]> = {
-  QB: ['passing', 'rushing', 'general'],
-  RB: ['rushing', 'receiving', 'general'],
-  FB: ['rushing', 'receiving', 'general'],
-  WR: ['receiving', 'rushing', 'general'],
-  TE: ['receiving', 'general'],
-  C: ['offensive', 'general', 'defensive'],
-  LW: ['offensive', 'general', 'defensive'],
-  RW: ['offensive', 'general', 'defensive'],
-  D: ['offensive', 'defensive', 'general'],
-  G: ['goaltending', 'goalie', 'general'],
-}
-
-function relevanceRank(position: string | null, name: string): number {
-  const order = CATEGORY_RELEVANCE[(position ?? '').toUpperCase()] ?? []
-  const i = order.indexOf(name.toLowerCase().replace(/\s/g, ''))
-  return i === -1 ? order.length : i
 }
 
 function RelatedStories({ name }: { name: string }) {
@@ -200,11 +153,9 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
   }, [data?.player.name])
 
   const seasonCats = data?.season?.categories ?? null
-  const keyCat = useMemo(() => {
-    const fromSeason = keyCategory(seasonCats, data?.player.position ?? null)
-    if (fromSeason) return fromSeason
-    return null
-  }, [seasonCats, data?.player.position])
+  const keyStats = (data?.season ? data.headline.keys : []).filter((s): s is StatItem => s.value != null)
+  // Per-game stats (all of the NBA's) have no total to show.
+  const hasTotals = data?.headline.keys.some((s) => data.careerSums.sums[s.key] != null) ?? false
 
   if (!sport || !config) {
     return (
@@ -317,34 +268,31 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
               <div className="lg:col-span-7 min-w-0 space-y-6">
 
             {/* Key stats */}
-            {keyCat && data.season ? (
+            {keyStats.length > 0 && data.season ? (
               <section aria-label="Key stats">
                 <h2 className="fs-title text-xl mb-4">
-                  {data.season.year} Stats · {keyCat.label}
+                  {data.season.year} Key Stats
                 </h2>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
-                  {keyCat.stats.slice(0, 12).map((s) => (
+                  {keyStats.map((s) => (
                     <div key={s.key} className="fs-panel p-3 text-center" title={statMeaning(s.key, s.label)}>
                       <p className="fs-mono text-lg font-bold tabular-nums">{s.value}</p>
                       <p className="fs-meta mt-1 truncate" title={s.label}>{statLabel(s.key, s.label)}</p>
                     </div>
                   ))}
                 </div>
-                <StatGuide items={keyCat.stats.slice(0, 12)} />
+                <StatGuide items={keyStats} />
               </section>
             ) : (
               <EmptyState title="Season stats unavailable for this player yet." hint="Past seasons live below." />
             )}
 
             {/* Full season tables */}
-            {seasonCats && seasonCats.length > 1 && (
+            {seasonCats && seasonCats.length > 0 && (
               <section aria-label="Full season stats">
                 <h2 className="fs-title text-xl mb-4">All Categories</h2>
                 <div className="grid gap-4 md:grid-cols-2 items-start">
-                  {seasonCats
-                    .filter((c) => c !== keyCat)
-                    .sort((a, b) => relevanceRank(data.player.position, a.name) - relevanceRank(data.player.position, b.name))
-                    .map((cat) => (
+                  {seasonCats.map((cat) => (
                       <div key={cat.name} className="fs-panel p-4">
                         <h3 className="fs-title text-base mb-3">{cat.label}</h3>
                         <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5">
@@ -390,6 +338,7 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
                             ))}
                           </tr>
                         ))}
+                        {hasTotals && (
                         <tr className="bg-white/[0.03]">
                           <td className="px-3 py-2 font-bold">
                             Total{data.careerSums.range ? ` ${data.careerSums.range[0]}–${data.careerSums.range[1]}` : ''}
@@ -400,6 +349,7 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
                             </td>
                           ))}
                         </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -411,13 +361,13 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
               <aside className="lg:col-span-5 min-w-0 space-y-6">
 
             {/* Career totals (separate section only when a season is also shown) */}
-            {data.season && data.careerSums.range && Object.keys(data.careerSums.sums).length > 0 && (
+            {data.season && data.careerSums.range && hasTotals && (
               <section aria-label="Career totals">
                 <h2 className="fs-title text-xl mb-4">
                   Career {data.careerSums.range[0] === data.careerSums.range[1] ? data.careerSums.range[0] : `${data.careerSums.range[0]}–${data.careerSums.range[1]}`}
                 </h2>
                 <div className="grid grid-cols-3 gap-3">
-                  {(keyCat?.stats.slice(0, 12) ?? data.headline.keys.slice(0, 12)).map((s) => {
+                  {data.headline.keys.map((s) => {
                     const value = data.careerSums.sums[s.key]
                     if (value == null) return null
                     return (

@@ -6,6 +6,7 @@ import { findFanspotTeam, normalizeSportKey, SPORT_SLUGS } from '@/lib/models'
 import { espnSportMap } from '@/lib/providers/espn'
 import { leadersSeasonYear } from '@/lib/leaders'
 import { espnFetch } from '@/lib/espn-fetch'
+import { MLB_PITCHER_POSITIONS, rosterStatColumns } from '@/lib/roster-stats'
 
 async function fetchJson(url: string): Promise<any | null> {
   for (const delay of [0, 600]) {
@@ -21,11 +22,14 @@ async function fetchJson(url: string): Promise<any | null> {
   return null
 }
 
-function flattenStats(categories: any[]): { name: string; label: string; stats: { key: string; label: string; value: string }[] }[] {
+/** ESPN sends nonsense in these, e.g. Mahomes: avgGain 3394.7 in 2025, ESPNQBRating 4881 in 2026. */
+const BROKEN_NFL_STATS = /^(avgGain|ESPN\w+Rating)$/
+
+function flattenStats(categories: any[], keepZeros = false): { name: string; label: string; stats: { key: string; label: string; value: string }[] }[] {
   const out: { name: string; label: string; stats: { key: string; label: string; value: string }[] }[] = []
   for (const cat of Array.isArray(categories) ? categories : []) {
     const stats = (Array.isArray(cat?.stats) ? cat.stats : [])
-      .filter((s: any) => s?.name != null && (s?.displayValue ?? s?.value) != null)
+      .filter((s: any) => s?.name != null && !BROKEN_NFL_STATS.test(s.name) && (s?.displayValue ?? s?.value) != null)
       .map((s: any) => ({
         key: String(s.name),
         label: String(s.shortDisplayName ?? s.displayName ?? s.abbreviation ?? s.name),
@@ -33,7 +37,7 @@ function flattenStats(categories: any[]): { name: string; label: string; stats: 
       }))
     // Drop all-zero categories: a WR's "Passing" table of zeros (or a
     // lineman's receiving line) is noise, never signal.
-    if (stats.length > 0 && stats.some((s: { value: string }) => !isZeroValue(s.value))) {
+    if (stats.length > 0 && (keepZeros || stats.some((s: { value: string }) => !isZeroValue(s.value)))) {
       out.push({
         name: String(cat?.name ?? 'stats'),
         label: String(cat?.displayName ?? cat?.shortDisplayName ?? cat?.name ?? 'Stats'),
@@ -52,71 +56,48 @@ function isZeroValue(v: string): boolean {
   return parseFloat(t) === 0
 }
 
-/** Primary stat category per position (NFL + NHL); other sports use API order. */
-const PRIMARY_CATEGORY: Record<string, string[]> = {
-  QB: ['passing'],
-  RB: ['rushing', 'receiving'],
-  FB: ['rushing', 'receiving'],
-  WR: ['receiving', 'rushing'],
-  TE: ['receiving'],
-  K: ['scoring', 'kicking'],
-  P: ['punting', 'kicking'],
-  LS: ['general'],
-  DE: ['defense', 'defensiveinterceptions'],
-  DT: ['defense', 'defensiveinterceptions'],
-  LB: ['defense', 'defensiveinterceptions'],
-  CB: ['defensiveinterceptions', 'defense'],
-  S: ['defensiveinterceptions', 'defense'],
-  // NHL skaters default to offensive output (never goalie stats); goalies
-  // keep goaltending first.
-  C: ['offensive'],
-  LW: ['offensive'],
-  RW: ['offensive'],
-  D: ['offensive', 'defensive'],
-  G: ['goaltending', 'goalie', 'defensive'],
+/**
+ * Stat categories that matter for a position, best first. Positions mean different
+ * things per league ("G" is a guard, a goalie or a lineman; "C" a center or a catcher).
+ */
+const NFL_DEFENSE = ['defensive', 'defensiveInterceptions', 'general']
+const NFL_CATEGORIES: Record<string, string[]> = {
+  QB: ['passing', 'rushing'],
+  RB: ['rushing', 'receiving'], FB: ['rushing', 'receiving'],
+  WR: ['receiving', 'rushing'], TE: ['receiving'],
+  K: ['kicking', 'scoring'], PK: ['kicking', 'scoring'], P: ['punting'],
+  DE: NFL_DEFENSE, DT: NFL_DEFENSE, NT: NFL_DEFENSE,
+  LB: NFL_DEFENSE, OLB: NFL_DEFENSE, MLB: NFL_DEFENSE, ILB: NFL_DEFENSE,
+  CB: NFL_DEFENSE, S: NFL_DEFENSE, SS: NFL_DEFENSE, FS: NFL_DEFENSE,
 }
 
-/**
- * Headline stat keys for tables when season categories exist they come from
- * the primary category; otherwise they are synthesized from past-season
- * summaries so early-season players still get well-chosen columns.
- */
-function headlineFor(
-  position: string | null,
-  seasonCats: { name: string; label: string; stats: { key: string; label: string; value: string }[] }[],
-  pastSeasons: { season: number | null; summary: Record<string, string> }[],
-): { category: string | null; keys: { key: string; label: string }[] } {
-  const pos = (position ?? '').toUpperCase()
-  const wanted = PRIMARY_CATEGORY[pos] ?? []
-  const byName = (n: string) =>
-    seasonCats.find((c) => c.name.toLowerCase().replace(/\s/g, '') === n)
-  for (const w of wanted) {
-    const cat = byName(w)
-    if (cat) return { category: cat.name, keys: cat.stats.slice(0, 6).map((s) => ({ key: s.key, label: s.label })) }
-  }
-  const nonGeneral = seasonCats.find((c) => c.name.toLowerCase() !== 'general')
-  if (nonGeneral) {
-    return { category: nonGeneral.name, keys: nonGeneral.stats.slice(0, 6).map((s) => ({ key: s.key, label: s.label })) }
-  }
-  if (seasonCats[0]) {
-    return { category: seasonCats[0].name, keys: seasonCats[0].stats.slice(0, 6).map((s) => ({ key: s.key, label: s.label })) }
-  }
-  // No season data at all: synthesize from past-season keys matching position.
-  const allKeys = new Map<string, string>()
-  for (const p of pastSeasons) {
-    for (const k of Object.keys(p.summary)) {
-      if (!allKeys.has(k)) allKeys.set(k, k)
-    }
-  }
-  const keys = [...allKeys.keys()]
-  const matched =
-    wanted.length > 0
-      ? keys.filter((k) => wanted.some((w) => k.toLowerCase().includes(w)))
-      : []
-  const picked = (matched.length > 0 ? matched : keys).slice(0, 6)
-  return { category: wanted[0] ?? null, keys: picked.map((k) => ({ key: k, label: k })) }
+function categoriesFor(sport: string, pos: string): string[] {
+  if (sport === 'NBA') return ['offensive', 'general', 'defensive']
+  // ESPN files goaltending under "defensive" and a goalie's wins under "general".
+  if (sport === 'NHL') return pos === 'G' ? ['defensive', 'general'] : ['offensive', 'general', 'defensive']
+  if (sport === 'MLB') return MLB_PITCHER_POSITIONS.has(pos) ? ['pitching', 'fielding'] : ['batting', 'fielding']
+  return NFL_CATEGORIES[pos] ?? ['general']
 }
-const NON_SUMMABLE_RE = /avg|pct|rating|long|pergame|pressor|share/i
+
+/** Stats by key. ESPN reuses keys across categories (a QB's and a defender's `sacks`), so the position's own win. */
+function flatStats(rawCategories: any[], order: string[]): Record<string, string> {
+  const rank = (name: string) => (order.includes(name) ? order.indexOf(name) : order.length)
+  const flat: Record<string, string> = {}
+  for (const cat of flattenStats(rawCategories, true).sort((a, b) => rank(a.name) - rank(b.name))) {
+    for (const s of cat.stats) flat[s.key] ??= s.value
+  }
+  return flat
+}
+
+/** Lead stats: the roster page's columns for the position; games played when it has none (linemen). */
+function headlineFor(sport: string, pos: string, season: Record<string, string>) {
+  const columns = rosterStatColumns(sport, pos)
+  return {
+    keys: (columns.length ? columns : [{ key: 'gamesPlayed', label: 'GP' }])
+      .map((c) => ({ ...c, value: season[c.key] ?? null })),
+  }
+}
+const NON_SUMMABLE_RE = /avg|pct|rating|long|pergame|pressor|share|^(ERA|WHIP|OPS|QBR|innings)$|[a-z]Per[A-Z]/i
 
 /** Honest career totals: sum plain-numeric season totals from pastSeasons. */
 function sumCareer(
@@ -203,7 +184,13 @@ export async function GET(request: Request) {
         : Promise.resolve(null),
     ])
 
-    // Past-season totals: resolve each season's `total` statistics ref.
+    const position: string | null =
+      typeof athlete.position?.abbreviation === 'string' ? athlete.position.abbreviation : null
+    const pos = (position ?? '').toUpperCase()
+    const order = categoriesFor(sport, pos)
+
+    // Past-season totals: resolve each season's `total` statistics ref. After a playoff
+    // run that ref points at season type 3, so ask for the regular season explicitly.
     const entries: any[] = Array.isArray(logJson?.entries) ? logJson.entries.slice(0, 5) : []
     const career = await Promise.all(
       entries.map(async (entry) => {
@@ -215,31 +202,19 @@ export async function GET(request: Request) {
             ?.statistics?.['$ref'] ?? null
         let summary: Record<string, string> = {}
         if (totalRef) {
-          const total = await fetchJson(totalRef).catch(() => null)
-          const flat: Record<string, string> = {}
-          for (const cat of flattenStats(total?.splits?.categories)) {
-            for (const s of cat.stats) {
-              if (!(s.key in flat)) flat[s.key] = s.value
-            }
-          }
-          summary = flat
+          const total = await fetchJson(totalRef.replace(/\/types\/\d+\//, '/types/2/')).catch(() => null)
+          summary = flatStats(total?.splits?.categories, order)
         }
         return { season, summary }
       }),
     )
 
     const birth = athlete.birthPlace ?? {}
-    const allSeasonCats = seasonJson ? flattenStats(seasonJson?.splits?.categories) : []
-    const pastSeasonList = career.filter((c) => c.season != null)
-    const position: string | null =
-      typeof athlete.position?.abbreviation === 'string' ? athlete.position.abbreviation : null
-    const pos = (position ?? '').toUpperCase()
-    const allowed = PRIMARY_CATEGORY[pos]
-    const seasonCats = allowed
-      ? allSeasonCats.filter(
-          (c) => allowed.some((a) => c.name.toLowerCase().replace(/\s/g, '') === a),
-        )
-      : allSeasonCats
+    const rawSeasonCats = seasonJson?.splits?.categories
+    const seasonCats = flattenStats(rawSeasonCats)
+      .filter((c) => order.includes(c.name))
+      .sort((x, y) => order.indexOf(x.name) - order.indexOf(y.name))
+    const pastSeasonList = career.filter((c) => c.season != null && Object.keys(c.summary).length > 0)
     const payload = {
       sport,
       player: {
@@ -249,7 +224,7 @@ export async function GET(request: Request) {
         teamAbbr,
         teamName: typeof teamJson?.displayName === 'string' ? teamJson.displayName : null,
         teamHref: fanspotTeam ? `/${SPORT_SLUGS[sport]}/${fanspotTeam.id}` : null,
-        position: typeof athlete.position?.abbreviation === 'string' ? athlete.position.abbreviation : null,
+        position,
         jersey: typeof athlete.jersey === 'string' ? athlete.jersey : null,
         headshot: typeof athlete.headshot?.href === 'string' ? athlete.headshot.href : null,
         age: athlete.age != null ? String(athlete.age) : null,
@@ -261,7 +236,7 @@ export async function GET(request: Request) {
         status: typeof athlete.status?.name === 'string' ? athlete.status.name : null,
       },
       season: seasonJson ? { year: leadersSeasonYear(sport), categories: seasonCats } : null,
-      headline: headlineFor(position, seasonCats, pastSeasonList),
+      headline: headlineFor(sport, pos, flatStats(rawSeasonCats, order)),
       careerSums: sumCareer(pastSeasonList),
       pastSeasons: pastSeasonList,
       updatedAt: new Date().toISOString(),
