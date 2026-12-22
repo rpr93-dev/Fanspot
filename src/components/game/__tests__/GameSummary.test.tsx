@@ -72,9 +72,9 @@ describe('selectRecentPlays', () => {
       play({ id: 'b1', text: 'TOUCHDOWN Chiefs!', scoring: true }),
       ...['2', '3', '4', '5'].map((id) => play({ id, text: `Play ${id}` })),
     ]
-    // Newest plays kept, the big play takes the oldest slot, newest last.
+    // The big play takes the oldest slot: listed after newer plays it would read as the latest one.
     const out = selectRecentPlays(withBig, 3)
-    expect(out.map((p) => p.id)).toEqual(['4', '5', 'b1'])
+    expect(out.map((p) => p.id)).toEqual(['b1', '4', '5'])
   })
 
   it('leaves a window that already contains a big play untouched', () => {

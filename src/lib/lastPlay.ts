@@ -70,7 +70,9 @@ export function extractLastPlay(summary: any): LastPlay | null {
     // play's start (e.g. yardsToEndzone 73 / possessionText "NE 27").
     const startObj = play?.start != null && typeof play.start === 'object' ? play.start : null
     const rawYards = finiteNum(startObj?.yardsToEndzone) ?? finiteNum(startObj?.yardLine)
-    const yardLine = rawYards != null ? Math.max(0, Math.min(100, rawYards)) : null
+    // ESPN sends 0 on timeouts and other plays with no snap. No play starts 0 yards out,
+    // so it means unknown, not "on the goal line".
+    const yardLine = rawYards ? Math.max(0, Math.min(100, rawYards)) : null
     const spot = typeof startObj?.possessionText === 'string' && startObj.possessionText.trim() !== ''
       ? startObj.possessionText.trim()
       : null
