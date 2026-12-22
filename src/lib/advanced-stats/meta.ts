@@ -39,13 +39,13 @@ const ATTRIBUTION: Record<AdvancedSport, string> = {
   NBA: 'Data: NBA.com/stats',
 }
 
+/** `sources`: the one holding the stats themselves first, supporting ones after. */
 export function buildMeta(
   sport: AdvancedSport,
   season: number,
   through: { week?: number | null; date?: string | null },
   sources: DataSource[],
 ): AdvancedMeta {
-  const updated = sources.map((s) => s.updatedAt).filter((u): u is string => u != null).sort()
   return {
     sport,
     season,
@@ -53,7 +53,7 @@ export function buildMeta(
     isPreviousSeason: season < currentSeason(sport),
     throughWeek: through.week ?? null,
     throughDate: through.date ?? null,
-    updatedAt: updated[updated.length - 1] ?? null,
+    updatedAt: sources.find((s) => s.updatedAt)?.updatedAt ?? null,
     stale: sources.some((s) => s.stale),
     sources,
     attribution: ATTRIBUTION[sport],

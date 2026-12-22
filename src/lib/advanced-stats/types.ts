@@ -43,13 +43,13 @@ export interface AdvancedMeta {
   /** NFL: year the season starts. NBA: year it ends (2027 = 2026-27), as in the other routes. */
   season: number
   seasonLabel: string
-  /** True when the current season has no data yet and the one before it is served. */
+  /** True when this is not the current season: asked for, or served because the current one has no data yet. */
   isPreviousSeason: boolean
   /** NFL: last week with data (that week may still have games to play). null for NBA. */
   throughWeek: number | null
   /** NBA: date of the last finished game included (YYYY-MM-DD, US Eastern). null for NFL. */
   throughDate: string | null
-  /** Newest `updatedAt` among the sources used. */
+  /** `updatedAt` of the main source (the first in `sources`), not of helpers like scores or ids. */
   updatedAt: string | null
   /** True when any source is stale. */
   stale: boolean
