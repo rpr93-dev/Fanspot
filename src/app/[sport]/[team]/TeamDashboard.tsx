@@ -14,7 +14,7 @@ import FantasyWidget from '@/components/FantasyWidget'
 import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import type { EspnEvent } from '@/lib/sports-api'
 import type { SportKey } from '@/lib/models'
-import { eventSeasonType, isPreseasonEvent, seasonTypeLabel } from '@/lib/season-types'
+import { eventSeasonType, isPreseasonEvent, regularSeasonWeek, seasonTypeLabel } from '@/lib/season-types'
 import { sportPositionOrder, rosterStatColumns } from '@/lib/roster-stats'
 import { GameStatsSection } from '@/components/box-score/GameStatsSection'
 import { LinescoreTable, PlayerBoxScore } from '@/components/game/PlayerBoxScore'
@@ -140,7 +140,7 @@ interface OddsInfo {
 }
 
 interface TeamDashboardData {
-  upcoming: { date: string; opponent: string; opponentAbbr?: string; opponentLogo: string; location: 'home' | 'away'; venue?: string; isPreseason?: boolean; isLive?: boolean; eventId?: string; eventDate?: string; kickoff?: string; homeScore?: string; awayScore?: string; homeAbbr?: string; awayAbbr?: string; statusDetail?: string; seasonTypeName?: string } | null
+  upcoming: { date: string; opponent: string; opponentAbbr?: string; opponentLogo: string; location: 'home' | 'away'; venue?: string; isPreseason?: boolean; isLive?: boolean; eventId?: string; eventDate?: string; kickoff?: string; week?: number | null; homeScore?: string; awayScore?: string; homeAbbr?: string; awayAbbr?: string; statusDetail?: string; seasonTypeName?: string } | null
   lastFive: { date: string; eventDate: string; opponent: string; opponentAbbr: string; opponentLogo: string; result: GameResult; score: string; eventId: string; isPreseason?: boolean; seasonTypeName?: string }[]
   oddsInfo: OddsInfo | null
   news: { title: string; source: string; date: string; snippet: string; url: string }[]
@@ -901,7 +901,7 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
                             </span>
                           )}
                         </span>
-                        <span>{data.oddsInfo.sportsbook} · updated {new Date(data.oddsInfo.lastUpdated).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                        <span>{data.oddsInfo.sportsbook} · as of {new Date(data.oddsInfo.lastUpdated).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                       </div>
                     </div>
                   ) : (
@@ -946,6 +946,7 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
             opponentFantasyAbbr={getOpponentFantasyAbbr(data.upcoming.opponentAbbr ?? '', data.upcoming.opponent, team.sport)}
             eventId={data.upcoming.eventId}
             eventDate={data.upcoming.eventDate}
+            week={data.upcoming.week}
             teamColor={accent}
             teamName={team.name}
             opponentName={data.upcoming.opponent}
@@ -1424,6 +1425,7 @@ function processScheduleForState(schedule: { upcoming: EspnEvent | null; lastFiv
       eventId: schedule.upcoming.id,
       eventDate: upcomingDateIso ? upcomingDateIso.slice(0, 10).replace(/-/g, '') : undefined,
       kickoff: upcomingDateIso,
+      week: sport.toUpperCase() === 'NFL' ? regularSeasonWeek(schedule.upcoming) : null,
       homeScore,
       awayScore,
       homeAbbr,

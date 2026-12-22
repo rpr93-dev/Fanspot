@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SUPPORTED_SPORTS, isFantasySportLive } from '@/lib/providers/fantasy-constants'
-import { nflSeasonYear } from '@/lib/season-types'
+import { nflSeasonUnderway, nflSeasonYear } from '@/lib/season-types'
 import { buildUnifiedDatabase, unifiedToFantasyPlayerEnriched } from '@/lib/fantasy/unified-db'
 import { buildPlayerOutlook, formatProjStats } from '@/lib/fantasy/steal-engine'
 import { pickTeamStarters } from '@/lib/fantasy/team-starters'
@@ -43,6 +43,10 @@ export async function GET(
       return NextResponse.json({ error: 'invalid-season' }, { status: 400 })
     }
 
+    // Regular-season week of the game on screen, for that week's projection.
+    const week = parseInt(req.nextUrl.searchParams.get('week') ?? '', 10)
+    const inSeason = nflSeasonUnderway()
+
     const { players: unified } = await buildUnifiedDatabase({ season })
     const all: FantasyPlayerEnriched[] = unified.map(
       (u) => unifiedToFantasyPlayerEnriched(u) as unknown as FantasyPlayerEnriched,
@@ -63,18 +67,21 @@ export async function GET(
         notes: typeof sleeper?.injury_notes === 'string' ? sleeper.injury_notes : undefined,
       })
 
+      const weekPoints = p.projection?.weekly?.[week]
       return {
         pos: pick.pos,
         player: {
           playerId: pick.player.playerId,
           name: pick.player.name,
           projectedPoints: Math.round(pick.player.projectedPoints),
+          weekPoints: weekPoints != null ? Math.round(weekPoints * 10) / 10 : undefined,
           statLine: formatProjStats(p),
           depthChartOrder: pick.player.depthChartOrder,
           percentStarted: Math.round(pick.player.percentStarted),
           injuryTier: injury.tier,
           injuryDetail: injury.detail || undefined,
-          outlook: buildPlayerOutlook(p, all),
+          // Draft advice is only useful before the season; after that, say what is projected.
+          outlook: inSeason ? formatProjStats(p) : buildPlayerOutlook(p, all),
         },
         contender: pick.contender ? { playerId: pick.contender.playerId, name: pick.contender.name } : null,
         unsettled: pick.unsettled,

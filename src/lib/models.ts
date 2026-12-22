@@ -8,6 +8,7 @@
 
 import { teams } from '@/data/teams'
 import { getEspnAbbr } from '@/lib/providers/espn'
+import { regularSeasonWeek } from '@/lib/season-types'
 
 /* ------------------------------------------------------------------ */
 /* Sport                                                               */
@@ -220,6 +221,8 @@ export interface NormalizedGame {
   name: string
   shortName: string
   weekText: string | null
+  /** Regular-season week number; null in preseason and the playoffs. */
+  week?: number | null
   seasonType: number | null
   venueName: string | null
   venueCity: string | null
@@ -299,6 +302,7 @@ export function normalizeEvent(sport: SportKey, event: any): NormalizedGame | nu
         : typeof week?.number === 'number'
           ? `Week ${week.number}`
           : null,
+    week: regularSeasonWeek(event),
     seasonType,
     venueName: typeof venue.fullName === 'string' ? venue.fullName : null,
     venueCity:

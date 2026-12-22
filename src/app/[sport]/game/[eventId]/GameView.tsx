@@ -640,6 +640,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
                   eventId={eventId}
                   eventDate={eventDate}
                   eventDateIso={game.date}
+                  week={sport === 'NFL' ? game.week : null}
                   teamColor={config.color}
                   teamName={teamsInfo.away.name}
                   opponentName={teamsInfo.home.name}

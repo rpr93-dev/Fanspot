@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { eventDateToAsOf, extractLiveStats, quartersPlayed, isGameComplete, namesMatch, periodLabel } from '@/lib/propLedger'
 import { closingLineMap, scorePicks, statLabel } from '@/lib/propGrades'
 import { isOutTier, parseRosterInjuries, teamQbs } from '@/lib/injury'
+import { nflSeasonUnderway } from '@/lib/season-types'
 import { computeOverUnderEdge, EDGE_STYLES, formatPrice, normalizePlayerName, pickConfidencePct } from '@/lib/propEdge'
 import { PlayerProjections, type BookPlayer, type ProjectionRow } from '@/components/PlayerProjections'
 import { PropTableLegend } from '@/components/PropTableLegend'
@@ -64,6 +65,8 @@ interface StarterPlayer {
   name: string
   projectedPoints: number
   statLine?: string
+  /** Projection for this game's week, when the week is known. */
+  weekPoints?: number
   injuryTier: string
   injuryDetail?: string
   outlook?: string
@@ -164,6 +167,7 @@ export default function NextGamePanel({
   eventDate,
   eventDateIso,
   teamColor,
+  week,
   teamName,
   opponentName,
   odds,
@@ -194,6 +198,8 @@ export default function NextGamePanel({
    */
   eventDateIso?: string
   teamColor: string
+  /** NFL regular-season week, so fantasy points can be for this game. */
+  week?: number | null
   teamName: string
   opponentName: string
   odds: any
@@ -300,7 +306,7 @@ export default function NextGamePanel({
         if (backoff[attempt]) await new Promise((r) => setTimeout(r, backoff[attempt]))
         if (cancelled) return
         try {
-          const res = await apiFetch(`/api/fantasy/team-outlook/${sport.toLowerCase()}/${abbr.toLowerCase()}`, {
+          const res = await apiFetch(`/api/fantasy/team-outlook/${sport.toLowerCase()}/${abbr.toLowerCase()}${week ? `?week=${week}` : ''}`, {
             signal: AbortSignal.timeout(30000),
           })
           const body = await res.json().catch(() => ({}))
@@ -317,7 +323,7 @@ export default function NextGamePanel({
     load(teamFantasyAbbr, setOurStarters, setOurLineupSettled)
     load(opponentFantasyAbbr, setOppStarters, setOppLineupSettled)
     return () => { cancelled = true }
-  }, [sport, phase, teamFantasyAbbr, opponentFantasyAbbr])
+  }, [sport, phase, week, teamFantasyAbbr, opponentFantasyAbbr])
 
   const ourProjected = props?.projections?.filter((p) => sameTeamCode(p.team, teamAbbr)) ?? []
   const oppProjected = props?.projections?.filter((p) => sameTeamCode(p.team, opponentAbbr)) ?? []
@@ -1583,7 +1589,7 @@ export default function NextGamePanel({
       {/* Fantasy updates for star players */}
       {isNfl && !compact && phase === 'pre' && (
         <div>
-          <p className="fs-eyebrow mb-2" style={{ '--tint': teamColor } as React.CSSProperties}>Fantasy Updates</p>
+          <p className="fs-eyebrow mb-2" style={{ '--tint': teamColor } as React.CSSProperties}>Fantasy Updates{week ? ` · projected for week ${week}` : ''}</p>
           {fantasyError && !ourStarters && !oppStarters ? (
             <p className="text-sm text-fs-muted">{fantasyError}</p>
           ) : (
@@ -1613,8 +1619,12 @@ export default function NextGamePanel({
                               </span>
                             )}
                           </div>
-                          {s.player && s.player.projectedPoints > 0 && (
-                            <span className="text-xs text-fs-muted shrink-0 tabular-nums fs-mono">{s.player.projectedPoints} FP</span>
+                          {s.player && (s.player.weekPoints ?? s.player.projectedPoints) > 0 && (
+                            <span className="text-xs text-fs-muted shrink-0 tabular-nums fs-mono">
+                              {s.player.weekPoints != null
+                                ? `${s.player.weekPoints} FP`
+                                : `${s.player.projectedPoints} FP ${nflSeasonUnderway() ? 'rest of season' : 'this season'}`}
+                            </span>
                           )}
                         </div>
                       ))}

@@ -320,7 +320,8 @@ export async function GET(request: Request) {
             spread: ourSpread,
             overUnder,
             sportsbook: provider,
-            lastUpdated: sbEvent.date,
+            // When we read the price. ESPN publishes no time for the price itself.
+            lastUpdated: new Date().toISOString(),
             commenceTime: sbEvent.date,
             isHome,
           },

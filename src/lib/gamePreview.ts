@@ -4,6 +4,8 @@
  * form, the DraftKings line and team-tagged news. Every field is optional in
  * the feed, so each parser returns [] / null rather than inventing values.
  */
+import { isRosterOut } from './injury'
+
 export interface PreviewPlayer {
   id: string | null
   name: string
@@ -61,6 +63,17 @@ function player(a: any): PreviewPlayer {
     name: str(a?.displayName) ?? str(a?.fullName) ?? 'Unknown',
     headshot: str(a?.headshot?.href),
   }
+}
+
+/** Season leaders, one entry per player, without anyone out, on injured reserve or doubtful. */
+export function playersToWatch(team: PreviewTeam | undefined): PreviewLeader[] {
+  const key = (p: PreviewPlayer) => p.id ?? p.name
+  const skip = new Set((team?.injuries ?? []).filter((p) => isRosterOut(p.status) || /\bout\b|\bIL\b/i.test(p.status)).map(key))
+  return (team?.leaders ?? []).filter((l) => {
+    if (skip.has(key(l))) return false
+    skip.add(key(l))
+    return true
+  })
 }
 
 export function parseGamePreview(sum: any): GamePreview {

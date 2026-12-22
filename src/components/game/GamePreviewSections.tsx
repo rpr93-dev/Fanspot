@@ -8,7 +8,7 @@ import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import { teamAccent } from '@/lib/teamColor'
 import { formatTipoff } from '@/lib/models'
 import { AmbientColors } from '@/components/AmbientTheme'
-import { fairChances, type GamePreview, type PreviewTeam } from '@/lib/gamePreview'
+import { fairChances, playersToWatch, type GamePreview, type PreviewTeam } from '@/lib/gamePreview'
 
 /**
  * Pregame preview sections shared by the Tonight desk and the game hub's
@@ -200,13 +200,11 @@ export function GamePreviewSections({
 
           <section className="fs-panel p-5 sm:p-6" aria-labelledby="tn-watch">
             <h3 id="tn-watch" className="fs-title text-xl">Players to watch</h3>
-            <p className="fs-meta mt-1">Each team&apos;s season leaders who aren&apos;t on the injury list.</p>
+            <p className="fs-meta mt-1">Each team&apos;s season leaders, leaving out anyone listed as out or doubtful. Questionable players are included.</p>
             <div className="grid gap-5 sm:grid-cols-2 mt-3">
               {[g.away, g.home].map((s) => {
                 const pt = ptByAbbr(s.abbr)
-                const out = new Set((pt?.injuries ?? []).filter((p) => /out/i.test(p.status)).map((p) => p.id ?? p.name))
-                const seen = new Set<string>()
-                const leaders = (pt?.leaders ?? []).filter((l) => !out.has(l.id ?? l.name) && !seen.has(l.id ?? l.name) && seen.add(l.id ?? l.name))
+                const leaders = playersToWatch(pt)
                 return (
                   <ul key={s.abbr} className="grid gap-2">
                     {leaders.length === 0 && <li className="text-fs-muted-2 text-sm">No season leaders listed for {s.abbr}.</li>}

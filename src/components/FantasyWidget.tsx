@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-base'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { PlayerHeadshot } from './PlayerHeadshot'
+import { nflSeasonUnderway } from '@/lib/season-types'
 
 type InjuryTier = 'healthy' | 'probable' | 'questionable' | 'doubtful' | 'out' | 'severe'
 
@@ -90,6 +91,8 @@ export default function FantasyWidget({
     }
   }, [sport, teamAbbr])
 
+  const restOfSeason = sport.toUpperCase() === 'NFL' && nflSeasonUnderway()
+
   // Lands on the player's own position tab, filtered to this team, with the row opened
   // and the board reskinned to this team's colors.
   function stealsHref(s: Starter): string {
@@ -108,7 +111,7 @@ export default function FantasyWidget({
     >
       <h2 className="fs-eyebrow mb-1" style={{ '--tint': teamColor } as React.CSSProperties}>Fantasy outlook</h2>
       <p className="fs-meta mb-4">
-        {sport.toUpperCase() === 'NBA' ? 'Top fantasy assets by projected value' : 'Current starter at each position'}
+        {sport.toUpperCase() === 'NBA' ? 'Top fantasy assets by projected value' : `Current starter at each position${restOfSeason ? ', projected for the rest of the season' : ''}`}
       </p>
 
       {loading && (

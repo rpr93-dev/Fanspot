@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseGamePreview, fairChances } from '@/lib/gamePreview'
+import { parseGamePreview, fairChances, playersToWatch } from '@/lib/gamePreview'
 
 const sum = {
   header: { competitions: [{ competitors: [
@@ -48,5 +48,20 @@ describe('fairChances', () => {
   })
   it('returns null without both prices', () => {
     expect(fairChances(null, 120)).toBeNull()
+  })
+})
+
+describe('playersToWatch', () => {
+  it('keeps questionable players and drops anyone who will not play', () => {
+    const p = (id: string, status: string) => ({ id, name: id, headshot: null, status, detail: null })
+    const l = (id: string, category: string) => ({ id, name: id, headshot: null, category, value: '1', label: '' })
+    const statuses = { q: 'Questionable', o: 'Out', ir: 'Injured Reserve', d: 'Doubtful', il: '15-Day-IL' }
+    const names = playersToWatch({
+      teamId: '1', abbr: 'CIN', form: [],
+      injuries: Object.entries(statuses).map(([id, status]) => p(id, status)),
+      leaders: [l('fit', 'Rushing'), l('fit', 'Receiving'), ...Object.keys(statuses).map((id) => l(id, 'Passing'))],
+    }).map((x) => x.name)
+    expect(names).toEqual(['fit', 'q'])
+    expect(playersToWatch(undefined)).toEqual([])
   })
 })
