@@ -167,3 +167,50 @@ def test_cli_exit_code_separates_not_posted_from_an_outage(monkeypatch, capsys, 
     got, err = _run_cli(monkeypatch, capsys, pages, team)
     assert got == code and len({D.EXIT_FAILED, D.EXIT_NOT_LISTED, D.EXIT_NO_PROPS, 0}) == 4
     assert '"message"' in err
+
+
+# ── rematches: never another game's lines ──────────────────────────────────
+@pytest.mark.parametrize("sport", ["NBA", "NHL", "MLB"])
+def test_a_rematch_is_not_priced_from_the_earlier_game(sport):
+    tonight = _event("BOS", "TOR", "2026-12-23T00:10:00.0000000Z", eid=1)
+    later = _event("BOS", "TOR", "2026-12-26T00:10:00.0000000Z", eid=2)
+    ask = lambda events, **kw: _find_event({"events": events}, "BOS", "TOR", "20261226", sport, **kw)["id"]  # noqa: E731
+    for kw in ({}, {"game_time": "2026-12-26T00:10Z"}):
+        with pytest.raises(D.NotPosted) as e:
+            ask([tonight], **kw)
+        assert e.value.exit_code == D.EXIT_NOT_LISTED
+        assert ask([tonight, later], **kw) == 2
+
+
+def test_back_to_back_and_doubleheader_need_the_start_time():
+    # Same teams on consecutive days: within "a day" of each other, 17 h apart.
+    fri, sat = _event("NYY", "BOS", "2027-06-04T23:05:00Z", eid=1), _event("NYY", "BOS", "2027-06-05T17:05:00Z", eid=2)
+    ask = lambda events, day, at: _find_event({"events": events}, "NYY", "BOS", day, "MLB", game_time=at)["id"]  # noqa: E731
+    assert ask([fri, sat], "20270605", "2027-06-05T17:05Z") == 2
+    with pytest.raises(D.NotPosted):
+        ask([fri], "20270605", "2027-06-05T17:05Z")
+    # doubleheader: the nearer start, and a start DraftKings lists slightly off is fine
+    one, two = _event("NYY", "BOS", "2027-06-05T17:10:21Z", eid=3), _event("NYY", "BOS", "2027-06-05T23:05:00Z", eid=4)
+    assert ask([two, one], "20270605", "2027-06-05T17:05Z") == 3
+    assert ask([one, two], "20270605", "2027-06-05T23:05Z") == 4
+
+
+@pytest.mark.parametrize("day", ["20261231", "20270101"])  # US evening date, and ESPN's UTC date
+def test_new_year_eve_evening_game_matches_either_date(day):
+    feed = {"events": [_event("BOS", "TOR", "2027-01-01T00:40:00.0000000Z")]}
+    assert _find_event(feed, "BOS", "TOR", day, "NBA")["id"] == 1
+
+
+def test_nfl_matching_is_unchanged():
+    # A registered experiment reads NFL captures; NFL pairs never meet twice within the window.
+    feed = {"events": [_event("BUF", "MIA", "2026-12-28T01:15:00.0000000Z")]}
+    assert _find_event(feed, "BUF", "MIA", "20261220", "NFL")["id"] == 1
+
+
+def test_cli_passes_the_start_time_with_and_without_the_cache(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(D, "fetch_dk_lines", lambda *a, **kw: seen.append((a, kw)) or {"results": {}})
+    argv = ["--sport", "NBA", "--team", "BOS", "--opponent", "TOR", "--game-date", "20261226",
+            "--game-time", "2026-12-26T00:10Z", "--cache-root", str(tmp_path)]
+    assert D.main(argv + ["--refresh"]) == D.main(argv + ["--no-cache"]) == 0
+    assert [kw["game_time"] for _, kw in seen] == ["2026-12-26T00:10Z"] * 2

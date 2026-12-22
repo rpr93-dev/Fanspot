@@ -446,6 +446,8 @@ export function TeamDashboard({ sport, teamId }: { sport: string; teamId: string
         opponent: data.upcoming.opponentAbbr,
         gameDate: (data.upcoming.eventDate ?? data.upcoming.date ?? '').replace(/\D/g, ''),
         sport: team.sport.toUpperCase(),
+        // picks the right game when the teams meet twice; NFL requests stay as they are
+        ...(team.sport.toUpperCase() !== 'NFL' && data.upcoming.kickoff ? { gameTime: data.upcoming.kickoff } : {}),
       }),
       signal: AbortSignal.timeout(120_000),
     })

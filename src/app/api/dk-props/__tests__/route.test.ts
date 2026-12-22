@@ -92,3 +92,31 @@ describe('/api/dk-props when there are no lines', () => {
     expect((await res.json()).totalProps).toBe(1)
   })
 })
+
+describe('/api/dk-props game time', () => {
+  it('non-NFL passes the start time, so a rematch cannot be mistaken for this game', async () => {
+    const { POST } = await import('../route')
+    nextStdout = envelope('2026-12-14T19:00:00+00:00')
+    await POST(body({ team: 'TOR', gameTime: '2026-12-15T00:30Z' }))
+    const args = runs.at(-1)!
+    expect(args[args.indexOf('--game-time') + 1]).toBe('2026-12-15T00:30:00.000Z')
+  })
+
+  it('rejects a start time that is not a date', async () => {
+    const { POST } = await import('../route')
+    const before = runs.length
+    expect((await POST(body({ team: 'TOR', gameTime: '--refresh' }))).status).toBe(400)
+    expect(runs.length).toBe(before)
+  })
+
+  it('does not ask the Docker scraper for a non-NFL game DraftKings has not listed', async () => {
+    const { POST } = await import('../route')
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    failWith = Object.assign(new Error('x'), { code: 4 })
+    expect((await POST(body({ team: 'TOR', fresh: true }))).status).toBe(404)
+    expect(fetchSpy).not.toHaveBeenCalled()
+    failWith = null
+    vi.unstubAllGlobals()
+  })
+})

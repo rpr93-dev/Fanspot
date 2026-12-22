@@ -319,7 +319,11 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
           const scraperRes = await apiFetch('/api/dk-props', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ team: teamAbbr, opponent: opponentAbbr, gameDate, sport: sport.toLowerCase() }),
+            body: JSON.stringify({
+              team: teamAbbr, opponent: opponentAbbr, gameDate, sport: sport.toLowerCase(),
+              // picks the right game when the teams meet twice; NFL requests stay as they are
+              ...(sport !== 'NFL' ? { gameTime: game.date } : {}),
+            }),
           })
           if (scraperRes.ok) {
             const scraperJson = await scraperRes.json()
