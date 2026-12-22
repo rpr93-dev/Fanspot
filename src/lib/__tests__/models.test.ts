@@ -138,6 +138,9 @@ describe('normalizeStatus', () => {
   it('detects postponements and delays from text', () => {
     expect(normalizeStatus({ state: 'pre', description: 'Postponed' }, 'MLB').phase).toBe('postponed')
     expect(normalizeStatus({ state: 'pre', detail: 'Delayed - rain' }, 'MLB').phase).toBe('delayed')
+    const ppd = normalizeStatus({ name: 'STATUS_POSTPONED', state: 'post', completed: false, description: 'Postponed' }, 'MLB')
+    expect([ppd.phase, ppd.completed]).toEqual(['postponed', false])
+    expect(normalizeStatus({ name: 'STATUS_FINAL', state: 'post', completed: true, detail: 'Final' }, 'MLB').phase).toBe('final')
   })
   it('never throws on odd shapes', () => {
     expect(normalizeStatus(null, 'NFL').phase).toBe('pre')

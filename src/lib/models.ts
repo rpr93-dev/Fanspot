@@ -120,8 +120,9 @@ export function normalizeStatus(
   extra?: { displayClock?: unknown; period?: unknown; inningHalf?: unknown },
 ): NormalizedStatus {
   const t: RawStatusType = raw && typeof raw === 'object' ? raw : {}
-  const completed = t.completed === true || t.state === 'post'
   const postponed = postponementPhase(t)
+  // ESPN files a postponed or canceled game under state 'post', but nobody played it.
+  const completed = t.completed === true || (t.state === 'post' && postponed !== 'postponed')
 
   let phase: GamePhase = 'pre'
   if (completed) phase = 'final'
