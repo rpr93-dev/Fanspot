@@ -43,6 +43,16 @@ def normalize_team_code(code: str, known: set[str] | None = None) -> str:
     return TEAM_ALIASES.get(c, c)
 
 
+# any source's spelling -> the code tracker picks and NFL ledger keys use
+_TRACKER_CODES = {"LA": "LAR", "WSH": "WAS", "JAC": "JAX"}
+
+
+def tracker_team_code(code: str) -> str:
+    """Tracker/ledger spelling of an NFL team code from ESPN or nflverse."""
+    c = str(code).strip().upper()
+    return _TRACKER_CODES.get(c, c)
+
+
 def team_codes_in_frame(weekly: pd.DataFrame) -> set[str]:
     """Every team code appearing in the frame's team columns (uppercased)."""
     codes: set[str] = set()

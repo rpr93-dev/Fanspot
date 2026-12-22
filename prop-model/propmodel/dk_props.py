@@ -40,8 +40,11 @@ import re
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .ledger import parse_iso
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,7 @@ DK_LEAGUE_IDS = {
 DK_CATEGORIES = {
     "NFL": ("passing props", "rushing props", "receiving props", "td scorers"),
     "NBA": ("player points", "player threes", "player rebounds", "player assists"),
-    "NHL": ("player goals", "player assists", "player total saves", "player shots on goal"),
+    "NHL": ("player goals", "player assists", "player total saves", "goalie props", "player shots on goal"),
     "MLB": ("batter hits", "batter total bases", "batter home runs",
             "batter rbis", "pitcher strikeouts"),
 }
@@ -111,7 +114,7 @@ DK_KEYWORDS = {
     ],
     "NHL": [
         ("shots_on_goal", "shots"),
-        ("total_saves", "saves"),
+        ("saves", "saves"),
         ("goals", "goals"),
         ("assists", "assists"),
         ("points", "points"),
@@ -135,17 +138,29 @@ _DK_SKIP_RE = re.compile(
 )
 
 # DK shortName -> canonical abbreviation (the board spells some teams
-# differently from ESPN/fantasy codes).
+# differently from ESPN/fantasy codes). ESPN calls Utah UTAH in both leagues.
 _DK_ALIASES = {
     "NBA": {"NY": "NYK", "GS": "GSW", "SA": "SAS", "NO": "NOP",
-            "WSH": "WAS", "PHX": "PHO"},
+            "WSH": "WAS", "PHX": "PHO", "UTAH": "UTA", "UTH": "UTA"},
     "NFL": {"WSH": "WAS"},
-    "NHL": {"WSH": "WAS"},
+    "NHL": {"WSH": "WAS", "UTAH": "UTA"},
     "MLB": {"WSH": "WAS"},
 }
 
 SELECT_LABELS = ("over", "under")
 _CACHE_TTL_DEFAULT = 30 * 60  # seconds — DK moves lines slowly pre-game
+
+
+# CLI exit codes: "not posted yet" is an answer, anything else is an outage.
+EXIT_FAILED = 3
+EXIT_NOT_LISTED = 4  # DraftKings has no open event for this game
+EXIT_NO_PROPS = 5    # the event is up, its player O/U boards are not
+
+
+class NotPosted(RuntimeError):
+    def __init__(self, exit_code: int, message: str):
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 def _canonical(abbr: str, sport: str) -> str:
@@ -209,7 +224,24 @@ def _team_roles(event: dict, sport: str) -> dict[str, str]:
     return out
 
 
-def _find_event(feed: dict, team: str, opponent: str, day: str, sport: str) -> dict:
+_ET = ZoneInfo("America/New_York")
+# Longer than any listing drift or a doubleheader's gap needs, shorter than the
+# gap between games on consecutive days.
+_SAME_GAME = timedelta(hours=12)
+
+
+def _is_game(start: datetime | None, day: str, tip: datetime | None) -> bool:
+    """Does an event starting at ``start`` fit the requested game?"""
+    if start is None:
+        return False
+    if tip:
+        return abs(start - tip) <= _SAME_GAME
+    # callers name the day in UTC (ESPN) or US Eastern
+    return day in (start.strftime("%Y%m%d"), start.astimezone(_ET).strftime("%Y%m%d"))
+
+
+def _find_event(feed: dict, team: str, opponent: str, day: str, sport: str,
+                game_time: str | None = None) -> dict:
     """Match a DK event by team pair + start day (UTC-day tolerant).
 
     ``day`` is YYYYMMDD local; DK's ``startEventDate`` is UTC, so a 21:10 ET
@@ -217,6 +249,10 @@ def _find_event(feed: dict, team: str, opponent: str, day: str, sport: str) -> d
     before all count; with a single open same-pair event in the feed that one
     is the game even when the calendar drifts further (books list only a few
     games per pair, and same-pair rematches within the slate window are rare).
+
+    That last rule is NFL only. NBA, NHL and MLB teams do meet again within the
+    window, so there the event must start on the day (near ``game_time``, ISO
+    UTC, when given): never another game's lines.
     """
     league_id = DK_LEAGUE_IDS.get(sport)
     if not league_id:
@@ -235,8 +271,15 @@ def _find_event(feed: dict, team: str, opponent: str, day: str, sport: str) -> d
         start = re.sub(r"\D", "", str(e.get("startEventDate") or ""))[:8]
         candidates.append((e, start))
 
+    if sport != "NFL":
+        tip = parse_iso(game_time)
+        starts = {id(e): parse_iso(e.get("startEventDate")) for e, _ in candidates}
+        candidates = [c for c in candidates if _is_game(starts[id(c[0])], day, tip)]
+        if candidates and tip:
+            return min((e for e, _ in candidates), key=lambda e: abs(starts[id(e)] - tip))
+
     if not candidates:
-        raise RuntimeError(f"no open DraftKings event for {team} vs {opponent}")
+        raise NotPosted(EXIT_NOT_LISTED, f"no open DraftKings event for {team} vs {opponent}")
 
     def _diff(start: str) -> int:
         try:
@@ -315,7 +358,9 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
         raise RuntimeError("game_date must be YYYYMMDD")
 
     feed = _dk_get(f"/leagues/{league_id}")
-    event = _find_event(feed, team, opponent, day, sport)
+    if not feed.get("events"):
+        raise RuntimeError(f"DraftKings returned an empty {sport} feed")
+    event = _find_event(feed, team, opponent, day, sport, game_time)
     event_id = str(event["id"])
     team_roles = _team_roles(event, sport)
 
@@ -323,6 +368,7 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
     # not name explicitly simply yields nothing for that category.
     want = set(DK_CATEGORIES.get(sport, ()))
     rows: list[DkRow] = []
+    unread = None
     for cat in feed.get("categories") or []:
         name = str(cat.get("name") or "").strip().lower()
         cat_id = cat.get("id")
@@ -334,6 +380,7 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
             board = _dk_get(f"/events/{event_id}/categories/{cat_id}")
         except Exception as e:
             logger.warning("DK category %s failed: %s", cat.get("name"), str(e)[:120])
+            unread = e
             continue
         rows.extend(_board_rows(board, sport, team_roles))
 
@@ -348,7 +395,10 @@ def fetch_dk_lines(sport: str, team: str, opponent: str, game_date: str,
         seen.add(k)
         unique.append(r)
     if not unique:
-        raise RuntimeError(
+        if unread is not None:
+            raise RuntimeError(f"DraftKings boards could not be read: {unread}")
+        raise NotPosted(
+            EXIT_NO_PROPS,
             f"DraftKings posted no O/U player props for {team} vs {opponent} on {day} "
             "(boards often appear within ~1-2 days of the game)")
 
@@ -424,7 +474,7 @@ def _write_cache(path: Path, out: dict) -> None:
 
 def fetch_dk_lines_cached(sport: str, team: str, opponent: str, game_date: str,
                           ttl_s: int = _CACHE_TTL_DEFAULT, cache_root: str | None = None,
-                          refresh: bool = False) -> dict:
+                          refresh: bool = False, game_time: str | None = None) -> dict:
     """``fetch_dk_lines`` with a transparent disk cache (default TTL 30 min).
 
     ``refresh=True`` never reads the cache (always a live DK fetch) but still
@@ -442,7 +492,7 @@ def fetch_dk_lines_cached(sport: str, team: str, opponent: str, game_date: str,
                     return {**body, "cached": True}
         except (OSError, json.JSONDecodeError):
             pass
-    out = fetch_dk_lines(sport, team, opponent, day)
+    out = fetch_dk_lines(sport, team, opponent, day, game_time=game_time)
     _write_cache(path, out)
     return out
 
@@ -455,6 +505,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--team", required=True, help="2-4 letter abbreviation (ESPN/fantasy code)")
     ap.add_argument("--opponent", required=True)
     ap.add_argument("--game-date", required=True, help="YYYYMMDD (game's local calendar day)")
+    ap.add_argument("--game-time", default=None, help="scheduled start, ISO UTC (picks the right game of a rematch)")
     ap.add_argument("--cache-ttl-min", type=int, default=_CACHE_TTL_DEFAULT // 60)
     ap.add_argument("--no-cache", action="store_true", help="bypass the disk cache (no read, no write)")
     ap.add_argument("--refresh", action="store_true",
@@ -466,16 +517,19 @@ def main(argv: list[str] | None = None) -> int:
 
     def run():
         if args.no_cache:
-            return fetch_dk_lines(args.sport, args.team, args.opponent, args.game_date)
+            return fetch_dk_lines(args.sport, args.team, args.opponent, args.game_date, game_time=args.game_time)
         return fetch_dk_lines_cached(args.sport, args.team, args.opponent, args.game_date,
                                      ttl_s=max(60, args.cache_ttl_min * 60),
-                                     cache_root=args.cache_root, refresh=args.refresh)
+                                     cache_root=args.cache_root, refresh=args.refresh, game_time=args.game_time)
 
     try:
         out = run()
+    except NotPosted as e:
+        print(json.dumps({"error": "DK_NOT_POSTED", "message": str(e)}), file=sys.stderr)
+        return e.exit_code
     except Exception as e:
         print(json.dumps({"error": "DK_FETCH_FAILED", "message": str(e)}), file=sys.stderr)
-        return 3
+        return EXIT_FAILED
     text = json.dumps(out)
     if args.out:
         Path(args.out).write_text(text, encoding="utf-8")

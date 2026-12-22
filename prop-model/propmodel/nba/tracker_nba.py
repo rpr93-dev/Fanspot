@@ -43,14 +43,14 @@ import hashlib
 import json
 import math
 import os
-import tempfile
+import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Optional
 
-from ..ledger import parse_iso, read_ledger, utcnow_iso
+from ..ledger import StoreCorrupt, durable_write, parse_iso, read_ledger, utcnow_iso
 from ..tracker import (
-    DEFAULT_STAKE, STATUS_AWAITING, STATUS_LOST, STATUS_PENDING, STATUS_PUSH, STATUS_VOID,
+    DEFAULT_STAKE, SETTLED_STATUSES, STATUS_AWAITING, STATUS_LOST, STATUS_PENDING, STATUS_PUSH, STATUS_VOID,
     STATUS_WON, _FileLock, _is_dk, _num, norm_name, outcome,
 )
 from ..v6.odds import american_payout, devig
@@ -105,17 +105,19 @@ def tracker_path(base: Optional[Path] = None) -> Path:
 def read_tracker(path: Optional[Path] = None) -> dict:
     path = tracker_path(path)
     try:
-        opener = gzip.open if str(path).endswith(".gz") else open
-        with opener(path, "rt", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("picks"), dict):
-            data.setdefault("byGame", {})
-            data.setdefault("games", {})
-            data.setdefault("log", [])
-            return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError, EOFError):
-        pass
-    return {"version": 2, "sport": SPORT, "games": {}, "picks": {}, "byGame": {}, "log": []}
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return {"version": 2, "sport": SPORT, "games": {}, "picks": {}, "byGame": {}, "log": []}
+    try:
+        data = json.loads(gzip.decompress(raw) if path.suffix == ".gz" else raw)
+    except (ValueError, OSError, EOFError, zlib.error) as e:
+        raise StoreCorrupt(f"{path} is unreadable ({e}); restore it from a backup") from e
+    if not isinstance(data, dict) or not isinstance(data.get("picks"), dict):
+        raise StoreCorrupt(f"{path} has no 'picks' object; restore it from a backup")
+    data.setdefault("byGame", {})
+    data.setdefault("games", {})
+    data.setdefault("log", [])
+    return data
 
 
 def expand_pick(data: dict, pid: str) -> dict:
@@ -142,20 +144,8 @@ def expand_pick(data: dict, pid: str) -> dict:
 
 def write_tracker(data: dict, path: Optional[Path] = None) -> Path:
     path = tracker_path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tracker-nba-", suffix=".tmp", dir=str(path.parent))
-    try:
-        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        with os.fdopen(fd, "wb") as f:
-            f.write(gzip.compress(raw, 6) if str(path).endswith(".gz") else raw)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    return path
+    raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return durable_write(path, gzip.compress(raw, 6) if path.suffix == ".gz" else raw)
 
 
 def _log(data: dict, event: str, **kw) -> None:
@@ -797,6 +787,8 @@ def settle_pick(pick: dict, box, kickoff: Optional[datetime], now: datetime,
                 status = outcome(pick["side"], float(pick["line"]), val)  # routine: no metadata stored
     elif kickoff is not None and now > kickoff + timedelta(hours=48):
         status, st = STATUS_AWAITING, {"note": "no final box score 48h after tip-off"}
+    if pick.get("status") in SETTLED_STATUSES and status not in SETTLED_STATUSES and gs != "postponed":
+        return False  # an incomplete source never un-settles a pick (same rule as the NFL tracker)
     pick["status"] = status
     if actual is None:
         pick.pop("actual", None)

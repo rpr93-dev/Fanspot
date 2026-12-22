@@ -203,3 +203,58 @@ describe('error hygiene', () => {
     expect(JSON.stringify(j)).not.toContain('/opt/secret/path')
   })
 })
+
+describe('ledger file problems', () => {
+  async function routeWith(readFile: () => Promise<string>, cli = async () => ({ stdout: '{"ok":true}' })) {
+    vi.resetModules()
+    const calls: string[][] = []
+    vi.doMock('@/lib/propModel', () => ({
+      MODEL_DIR: '/fake/prop-model', PYTHON: '/fake/venv/python',
+      runModelCli: async (args: string[]) => { calls.push(args); return cli() },
+    }))
+    vi.doMock('fs/promises', () => ({
+      default: { readFile, access: async () => {}, mkdtemp: async () => '/tmp/x', writeFile: async () => {}, rm: async () => {} },
+    }))
+    return { mod: await import('@/app/api/prop-ledger/route'), calls }
+  }
+  const get = 'http://localhost/api/prop-ledger?team=NE&opponent=NYJ&eventDate=20260913'
+
+  it('reports a damaged ledger instead of "no record of this game"', async () => {
+    const { mod, calls } = await routeWith(async () => '{"version":1,"games":{"2026')
+    expect((await mod.GET(new Request(get))).status).toBe(500)
+    expect((await mod.POST(postJson(preBody))).status).toBe(500)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('a ledger that does not exist yet is simply empty', async () => {
+    const { mod } = await routeWith(async () => { throw Object.assign(new Error('nope'), { code: 'ENOENT' }) })
+    const res = await mod.GET(new Request(get))
+    expect(res.status).toBe(200)
+    expect((await res.json()).game).toBeNull()
+  })
+
+  it('answers 409 when another writer saved the snapshot first', async () => {
+    const { mod, calls } = await routeWith(async () => '{"version":1,"games":{}}',
+      async () => ({ stdout: '{"ok": false, "error": "SNAPSHOT_EXISTS", "message": "x"}' }))
+    const res = await mod.POST(postJson(preBody))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('SNAPSHOT_EXISTS')
+    expect(calls[0]).toContain('--once')
+  })
+})
+
+describe('NFL playoffs', () => {
+  it('a snapshot the ledger does not track is a 409 with its own code, not a failure', async () => {
+    vi.resetModules()
+    vi.doMock('@/lib/propModel', () => ({
+      MODEL_DIR: '/fake/prop-model', PYTHON: '/fake/venv/python',
+      runModelCli: async () => ({ stdout: '{"ok": false, "error": "NFL_PLAYOFFS_NOT_TRACKED", "message": "x"}' }),
+    }))
+    vi.doMock('fs/promises', () => ({ default: {
+      readFile: async () => '{"games":{}}', access: async () => {}, mkdtemp: async () => '/tmp/x', writeFile: async () => {}, rm: async () => {},
+    } }))
+    const res = await (await import('@/app/api/prop-ledger/route')).POST(postJson({ ...preBody, eventDate: '20270116' }))
+    expect(res.status).toBe(409)
+    expect((await res.json()).error).toBe('NFL_PLAYOFFS_NOT_TRACKED')
+  })
+})

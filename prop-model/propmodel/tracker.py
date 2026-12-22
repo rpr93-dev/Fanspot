@@ -39,25 +39,27 @@ ledger (ESPN box score, DNP-as-null) and — when available — the nflverse
 weekly frame as the official/corrected source. Missing statistics are never
 read as zero: no box-score line => ``awaiting_verification``. Canceled games
 => ``void``; postponed => ``awaiting_verification``. A later official value
-that differs re-settles the pick and appends a ``corrections`` entry; profit
-is always recomputed from status + recorded odds, never accumulated.
+that differs re-settles the pick and appends a ``corrections`` entry; a source
+that goes missing or ambiguous never un-settles one. Profit is always
+recomputed from status + recorded odds, never accumulated.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
-import tempfile
 import threading
-import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from .ledger import parse_iso, read_ledger, utcnow_iso
+from .ledger import (
+    TRACK_NFL_PLAYOFFS, FileLock as _FileLock, StoreCorrupt, durable_write, is_nfl_playoffs, parse_iso, read_ledger,
+    utcnow_iso,
+)
+from .teams import tracker_team_code
 
 LOCK = threading.Lock()
 TRACKER_FILENAME = "tracker.json"
@@ -70,6 +72,7 @@ STATUS_LOST = "lost"
 STATUS_PUSH = "push"
 STATUS_VOID = "void"
 STATUS_AWAITING = "awaiting_verification"
+SETTLED_STATUSES = (STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID)
 STATUSES = (STATUS_PENDING, STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID, STATUS_AWAITING)
 
 # Markets the tracker can settle from the recorded box score. The model's
@@ -133,67 +136,20 @@ def tracker_path(base: Optional[Path] = None) -> Path:
 def read_tracker(path: Optional[Path] = None) -> dict:
     path = Path(path) if path else tracker_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("picks"), dict):
-            data.setdefault("byGame", {})
-            data.setdefault("log", [])
-            return data
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
-    return {"version": 1, "picks": {}, "byGame": {}, "log": []}
-
-
-class _FileLock:
-    """Cross-process exclusive lock via an O_EXCL lock file (cron + web server
-    both write the tracker). Stale locks (> 120 s) are broken."""
-
-    def __init__(self, target: Path, timeout: float = 30.0):
-        self.lock = Path(str(target) + ".lock")
-        self.timeout = timeout
-
-    def __enter__(self):
-        self.lock.parent.mkdir(parents=True, exist_ok=True)
-        start = time.time()
-        while True:
-            try:
-                fd = os.open(str(self.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode())
-                os.close(fd)
-                return self
-            except FileExistsError:
-                try:
-                    if time.time() - self.lock.stat().st_mtime > 120:
-                        self.lock.unlink(missing_ok=True)
-                        continue
-                except FileNotFoundError:
-                    continue
-                if time.time() - start > self.timeout:
-                    raise TimeoutError(f"tracker lock busy: {self.lock}")
-                time.sleep(0.05)
-
-    def __exit__(self, *exc):
-        try:
-            self.lock.unlink(missing_ok=True)
-        except OSError:
-            pass
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"version": 1, "picks": {}, "byGame": {}, "log": []}
+    except ValueError as e:
+        raise StoreCorrupt(f"{path} is not valid JSON ({e}); restore it from a backup") from e
+    if not isinstance(data, dict) or not isinstance(data.get("picks"), dict):
+        raise StoreCorrupt(f"{path} has no 'picks' object; restore it from a backup")
+    data.setdefault("byGame", {})
+    data.setdefault("log", [])
+    return data
 
 
 def write_tracker(data: dict, path: Optional[Path] = None) -> Path:
-    path = Path(path) if path else tracker_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tracker-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    return path
+    return durable_write(Path(path) if path else tracker_path(), json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
 def _log(data: dict, event: str, **kw) -> None:
@@ -464,6 +420,9 @@ def lock_game(data: dict, game_key: str, game: dict, now: Optional[datetime] = N
     if kickoff is None:
         summary["skipped"] = "kickoff_unknown"
         return summary
+    if is_nfl_playoffs(kickoff) and not TRACK_NFL_PLAYOFFS:
+        summary["skipped"] = "nfl_playoffs_not_tracked"
+        return summary
     if not pre or predicted_at is None:
         summary["skipped"] = "no_prediction_snapshot"
         return summary
@@ -672,6 +631,12 @@ def settle_pick(pick: dict, game: Optional[dict], now: datetime,
                     "player listed but the stat is missing from the box score")
         elif kickoff is not None and now > kickoff + timedelta(hours=36):
             new_status, note = STATUS_AWAITING, "no final box score recorded 36h after kickoff"
+        if pick.get("status") in SETTLED_STATUSES:
+            # A source that is missing or ambiguous today says nothing about a
+            # settled pick: only a new value from an equal or better source does.
+            was_official = (pick.get("settlement") or {}).get("source") == "nflverse"
+            if new_status not in SETTLED_STATUSES or (was_official and official is None):
+                return False
     if pick.get("actual") is not None and actual is not None and float(pick["actual"]) != float(actual):
         pick.setdefault("corrections", []).append({
             "at": now.isoformat(timespec="seconds"), "from": pick["actual"], "to": actual,
@@ -680,7 +645,7 @@ def settle_pick(pick: dict, game: Optional[dict], now: datetime,
     pick["status"] = new_status
     pick["actual"] = actual if actual is not None else (pick.get("actual") if new_status == STATUS_PENDING else None)
     pick["settlement"] = {"source": source, "note": note} if (source or note) else None
-    if new_status in (STATUS_WON, STATUS_LOST, STATUS_PUSH, STATUS_VOID):
+    if new_status in SETTLED_STATUSES:
         pick["settledAt"] = pick.get("settledAt") or now.isoformat(timespec="seconds")
     else:
         pick["settledAt"] = None
@@ -735,20 +700,24 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
         gd = pd.to_datetime(w.get("gameday"), errors="coerce")
         day = pd.Timestamp((k - timedelta(hours=5)).date())
         w = w[(gd - day).abs() <= pd.Timedelta(days=1)]
-        tset = {str(t).upper() for t in teams}
+        tset = {tracker_team_code(t) for t in teams}
         team_col = "recent_team" if "recent_team" in w.columns else "team"
-        w = w[w[team_col].astype(str).str.upper().isin(tset)]
-        out: dict = {}
-        names: dict = {}
-        for _, r in w.iterrows():
+        w = w[w[team_col].map(tracker_team_code).isin(tset)]
+        # Several cache files can hold the same season (the file name depends on
+        # the season list), so the same player-week may repeat. Repeats that
+        # agree are one player; two players with one name, or files that
+        # disagree on a value, are ambiguous and dropped, never guessed.
+        values: dict = {}
+        ids: dict = {}
+        for idx, r in w.iterrows():
             nm = norm_name(r.get("player_display_name") or r.get("player_name"))
-            names[nm] = names.get(nm, 0) + 1
+            pid = r.get("player_id")
+            ids.setdefault(nm, set()).add(idx if pid is None or pd.isna(pid) else str(pid))
             for stat in TRACKED_STATS:
                 v = _num(r.get(stat))
                 if v is not None:
-                    out[(nm, stat)] = v
-        # Ambiguous names in one game are dropped, never guessed.
-        result = {k2: v for k2, v in out.items() if names.get(k2[0]) == 1}
+                    values.setdefault((nm, stat), set()).add(v)
+        result = {k2: next(iter(v)) for k2, v in values.items() if len(v) == 1 and len(ids[k2[0]]) == 1}
         result["__participants__"] = snap_participants(cache_dir, k, tset)
         return result
     except Exception:  # noqa: BLE001 — official source is optional
@@ -757,24 +726,26 @@ def official_actuals(cache_dir: Path, kickoff_iso: str, teams: Iterable[str]) ->
 
 def snap_participants(cache_dir: Path, kickoff: datetime, teams: set) -> dict:
     """norm_name -> True (offensive snaps > 0) / False (listed, 0 offensive
-    snaps) from the cached nflverse/PFR snap counts for that game. Missing file
+    snaps) from the V6 snap-count cache for that game; ``teams`` are tracker
+    codes. Missing file
     or player => absent (unknown), never assumed."""
     try:
         import pandas as pd
         season = nfl_season(kickoff)
-        path = Path(cache_dir) / "meta" / f"snap_counts_{season}.pkl"
+        path = Path(cache_dir) / "v6" / "snap_counts" / f"{season}.parquet"
         if not path.exists():
             return {}
-        sc = pd.read_pickle(path)
+        sc = pd.read_parquet(path)
         from .schedule import load_schedule
         sched = load_schedule(cache_dir, fetch=False)
         if sched is None:
             return {}
         day = pd.Timestamp((kickoff - timedelta(hours=5)).date())
         g = sched[(sched["gameday"].dt.normalize() == day)
-                  & (sched["home_team"].isin(teams) | sched["away_team"].isin(teams))]
+                  & (sched["home_team"].map(tracker_team_code).isin(teams)
+                     | sched["away_team"].map(tracker_team_code).isin(teams))]
         sc = sc[sc["game_id"].isin(set(g["game_id"]))]
-        sc = sc[sc["team"].astype(str).str.upper().isin(teams)]
+        sc = sc[sc["team"].map(tracker_team_code).isin(teams)]
         out: dict = {}
         counts: dict = {}
         for _, r in sc.iterrows():

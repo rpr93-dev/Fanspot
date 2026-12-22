@@ -5,7 +5,11 @@ which is what grew ``ledger.json`` to tens of MB. After a game is over only a
 few captures are ever read again:
 
 * the closing capture (latest strictly before kickoff) — grading + NBA backfill;
-* every capture a tracker pick was priced from (its ``oddsAt``);
+* for every player/stat, the last capture before kickoff that quotes it with both
+  prices — closing-line value; DraftKings pulls props early, so this is often
+  not the closing capture;
+* every capture a tracker pick was priced from: the one at its ``oddsAt``, or the
+  last quotes before it when that is a snapshot's own time;
 * for NFL pre-game snapshots, the capture ``tracker.resolve_price`` would pick
   for each prediction row, so ``prop-model-tracker.py backfill`` replays to the
   identical pick after compaction.
@@ -26,6 +30,21 @@ def _kickoff(game: dict) -> Optional[datetime]:
     return parse_iso(game.get("kickoff")) or parse_iso(((game.get("pre") or {}).get("meta") or {}).get("kickoff"))
 
 
+def _last_quotes(snaps: list, before: list[int]) -> set[int]:
+    """Index of each player/stat's last usable quote among ``before`` (time order)."""
+    from .tracker import _num, norm_name
+    last: dict = {}
+    for i in before:
+        quotes: dict = {}
+        for r in snaps[i].get("lines") or []:
+            if isinstance(r, dict) and r.get("player") and None not in (
+                    _num(r.get("line")), _num(r.get("over")), _num(r.get("under"))):
+                quotes.setdefault((norm_name(r["player"]), str(r.get("stat")).lower()), set()).add(_num(r["line"]))
+        # two different lines for one prop is ambiguous: readers skip it too
+        last.update({k: i for k, lines in quotes.items() if len(lines) == 1})
+    return set(last.values())
+
+
 def keep_indices(game: dict, odds_times: set[str]) -> set[int]:
     from . import tracker as T
     snaps = game.get("lines") or []
@@ -35,8 +54,12 @@ def keep_indices(game: dict, odds_times: set[str]) -> set[int]:
     pre_kick = [i for i, ts in enumerate(stamps) if ts is not None and (kick is None or ts < kick)]
     if pre_kick:
         keep.add(max(pre_kick, key=lambda i: stamps[i]))
+        keep |= _last_quotes(snaps, sorted(pre_kick, key=lambda i: stamps[i]))
     want = {parse_iso(t) for t in odds_times if t}
     want.discard(None)
+    for at in want:
+        keep |= _last_quotes(snaps, sorted((i for i, ts in enumerate(stamps) if ts is not None and ts <= at),
+                                           key=lambda i: stamps[i]))
     pre = game.get("pre") or {}
     predicted = parse_iso(pre.get("recordedAt"))
     if kick is not None and predicted is not None and predicted < kick:

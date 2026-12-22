@@ -3,8 +3,10 @@
 Stored as JSON at ``<prop-model>/ledger/ledger.json`` (git-ignored data dir),
 keyed by game key ``YYYYMMDD|TEAM|OPP``. This is the historical record used to
 score the prop engine after the fact: pre-game projections vs live progression
-vs final actuals. All writes are atomic (tmp file + os.replace); reads and
-writes are stdlib-only so the ledger works without pandas/numpy.
+vs final actuals. Every API write is its own process, so each read-modify-write
+holds ``ledger_lock``; writes are atomic and synced (``durable_write``), and a
+damaged file raises ``StoreCorrupt`` instead of reading as empty. Stdlib-only,
+so the ledger works without pandas/numpy.
 """
 
 from __future__ import annotations
@@ -15,11 +17,23 @@ import os
 import re
 import tempfile
 import threading
-from datetime import datetime, timezone
+import time
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
+
+try:
+    import fcntl
+except ImportError:  # Windows development checkout
+    fcntl = None
+    import msvcrt
 
 LOCK = threading.Lock()
+
+# One write of the ~95 MB production ledger takes about 1.5 s; callers over
+# HTTP give up after 60 s.
+LEDGER_LOCK_TIMEOUT = 45.0
 
 MAX_LIVE_RECORDS = 500
 
@@ -109,35 +123,128 @@ def latest_pre_kickoff(game: dict) -> Optional[dict]:
     return snaps[-1] if snaps else None
 
 
+class StoreCorrupt(RuntimeError):
+    """A ledger/tracker file exists but cannot be read. Never treated as empty:
+    the next write would replace the whole history."""
+
+
+class SnapshotExists(ValueError):
+    """A pre-game snapshot is already stored for this game."""
+
+
+class PlayoffsNotTracked(ValueError):
+    """NFL playoff games are kept out of the forward evaluation."""
+
+
+# Owner decision pending: V6 is built on regular-season games only. False = no
+# NFL playoff pre-game snapshots and no NFL tracker picks.
+TRACK_NFL_PLAYOFFS = False
+
+
+def is_nfl_playoffs(when: datetime) -> bool:
+    """The regular season ends on the 18th weekend after Labor Day (the first
+    Monday of September); the Wild Card round starts the Saturday after."""
+    day = (when - timedelta(hours=5)).date()  # US Eastern
+    if day.month > 2:
+        return False
+    sept1 = date(day.year - 1, 9, 1)
+    labor_day = sept1 + timedelta(days=-sept1.weekday() % 7)
+    return day > labor_day + timedelta(days=128)  # Wednesday after week 18
+
+
+class FileLock:
+    """Exclusive lock between processes on ``<target>.lock``.
+
+    The kernel holds it (flock), so it ends with its holder: a lock file left
+    behind by a crash or a hard reset is just an unlocked file.
+    """
+
+    def __init__(self, target: Path, timeout: float = 30.0):
+        self.lock = Path(str(target) + ".lock")
+        self.timeout = timeout
+
+    def __enter__(self):
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.timeout
+        while True:
+            fd = os.open(self.lock, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                if fcntl:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                # The holder removes the file on release; a lock on a removed
+                # file excludes nobody, so check it is still the one on disk.
+                if os.path.samestat(os.fstat(fd), os.stat(self.lock)):
+                    self.fd = fd
+                    return self
+            except (BlockingIOError, PermissionError, FileNotFoundError):
+                pass
+            except BaseException:
+                os.close(fd)
+                raise
+            os.close(fd)
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"lock busy: {self.lock}")
+            time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            self.lock.unlink(missing_ok=True)
+        except OSError:
+            pass
+        os.close(self.fd)
+
+
+@contextmanager
+def ledger_lock(path: Optional[Path] = None) -> Iterator[None]:
+    """Hold this around every read-modify-write of the ledger."""
+    with LOCK, FileLock(Path(path) if path else ledger_path(), LEDGER_LOCK_TIMEOUT):
+        yield
+
+
+def durable_write(path: Path, content: bytes) -> Path:
+    """Replace ``path`` atomically, with the content on disk before the rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    if fcntl:  # make the rename itself survive a power loss (POSIX only)
+        d = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    return path
+
+
 def read_ledger(path: Optional[Path] = None) -> dict:
     path = Path(path) if path else ledger_path()
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and isinstance(data.get("games"), dict):
-            return data
-    except (FileNotFoundError, json.JSONDecodeError):
-        pass
-    return {"version": 1, "games": {}}
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"version": 1, "games": {}}
+    except ValueError as e:
+        raise StoreCorrupt(f"{path} is not valid JSON ({e}); restore it from a backup") from e
+    if not isinstance(data, dict) or not isinstance(data.get("games"), dict):
+        raise StoreCorrupt(f"{path} has no 'games' object; restore it from a backup")
+    return data
 
 
 def write_ledger(data: dict, path: Optional[Path] = None) -> Path:
-    """Atomic write (tmp file in same dir + os.replace), process-serialized."""
-    path = Path(path) if path else ledger_path()
-    with LOCK:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".ledger-", suffix=".tmp", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-    return path
+    """Durable whole-file write. Read-modify-write callers hold ``ledger_lock``."""
+    return durable_write(Path(path) if path else ledger_path(),
+                         json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
 
 def load_game(team: str, opponent: str, event_date: str,
@@ -196,24 +303,41 @@ def status_completed(game: dict) -> bool:
     return any((r.get("final") is True) or (r.get("state") == "post") for r in live)
 
 
+def _adds_players(old: dict, new: dict) -> bool:
+    """``new`` covers every player of ``old`` and more (repairs a partial snapshot)."""
+    before, after = ({r.get("player") for r in s.get("rows") or [] if isinstance(r, dict) and r.get("player")}
+                     for s in (old, new))
+    return before < after
+
+
 def record_pre(team: str, opponent: str, event_date: str, record: dict,
-               path: Optional[Path] = None) -> dict:
-    """Save (or replace) the pre-game projection snapshot for a game."""
+               path: Optional[Path] = None, once: bool = False) -> dict:
+    """Save (or replace) the pre-game projection snapshot for a game.
+
+    ``once``: refuse (``SnapshotExists``) to replace a stored snapshot unless
+    the new one only adds players. Checked under the lock, so two pages posting
+    together cannot overwrite each other."""
     if not isinstance(record, dict) or not isinstance(record.get("rows"), list):
         raise ValueError("pre record must be an object with a 'rows' list")
     key = make_key(team, opponent, event_date)
+    if str(record.get("sport") or "").upper() == "NFL" and not TRACK_NFL_PLAYOFFS:
+        day = datetime.strptime(key[:8], "%Y%m%d").replace(hour=12, tzinfo=timezone.utc)
+        if is_nfl_playoffs(parse_iso(record.get("kickoff")) or day):
+            raise PlayoffsNotTracked(f"{key} is an NFL playoff game; these are not tracked")
     envelope = {
         "recordedAt": record.get("recordedAt") or utcnow_iso(),
         "rows": record["rows"],
         "meta": {k: v for k, v in record.items() if k not in ("rows", "recordedAt")},
     }
-    with LOCK:
+    with ledger_lock(path):
         data = read_ledger(path)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
+        if once and game.get("pre") and not _adds_players(game["pre"], envelope):
+            raise SnapshotExists(f"a pre-game snapshot already exists for {key}")
         fill_pre_lines_from_captures(game, envelope)
         game["pre"] = envelope
         data["games"][key] = game
-    write_ledger(data, path)
+        write_ledger(data, path)
     return envelope
 
 
@@ -362,7 +486,7 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
         "source": record.get("source") or "scraper",
         "lines": rows,
     }
-    with LOCK:
+    with ledger_lock(path):
         data = read_ledger(path)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         snaps = game.get("lines") or []
@@ -380,7 +504,7 @@ def record_lines(team: str, opponent: str, event_date: str, record: dict,
             if candidate is not None:
                 game["finalLines"] = candidate
         data["games"][key] = game
-    write_ledger(data, path)
+        write_ledger(data, path)
     return snapshot
 
 
@@ -392,7 +516,7 @@ def freeze_final_lines(team: str, opponent: str, event_date: str,
     None when no line snapshot exists yet.
     """
     key = make_key(team, opponent, event_date)
-    with LOCK:
+    with ledger_lock(path):
         data = read_ledger(path)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         current = game.get("finalLines")
@@ -403,7 +527,7 @@ def freeze_final_lines(team: str, opponent: str, event_date: str,
             return None
         game["finalLines"] = frozen
         data["games"][key] = game
-    write_ledger(data, path)
+        write_ledger(data, path)
     return frozen
 
 
@@ -416,7 +540,7 @@ def record_live(team: str, opponent: str, event_date: str, record: dict,
     point = dict(record)
     point["recordedAt"] = record.get("recordedAt") or utcnow_iso()
     is_final = point.get("final") is True or point.get("state") == "post"
-    with LOCK:
+    with ledger_lock(path):
         data = read_ledger(path)
         game = _ensure_line_fields(data["games"].get(key) or _blank_game(team, opponent, event_date))
         live = game.get("live") or []
@@ -448,7 +572,7 @@ def record_live(team: str, opponent: str, event_date: str, record: dict,
             if frozen is not None:
                 game["finalLines"] = frozen
         data["games"][key] = game
-    write_ledger(data, path)
+        write_ledger(data, path)
     return point
 
 

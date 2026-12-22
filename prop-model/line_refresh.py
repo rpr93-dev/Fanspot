@@ -25,6 +25,7 @@ Usage: .venv/bin/python line_refresh.py [--hours 168] [--base http://localhost:3
 import argparse
 import datetime as dt
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -45,6 +46,8 @@ GET_TIMEOUT = 60
 # Retry-After instead of dropping games.
 MAX_RETRIES = 8
 PACING_SECONDS = 0.4
+
+NFL_LAST_WEEK = 22  # /api/schedule-week: 1-18, then the playoff rounds as 19-22
 
 # NFL ledger keys use the fantasy abbreviations (the panel's ledgerPair); ESPN
 # differs only for Washington. Without this the hourly snapshots for WSH games
@@ -135,6 +138,17 @@ def post(base, path, body, timeout=SCRAPE_TIMEOUT):
             raise
 
 
+def not_posted(err) -> bool:
+    """/api/dk-props answered that DraftKings has no props up for this game yet
+    (any other error, including a plain 404 page, is a failure)."""
+    if not isinstance(err, urllib.error.HTTPError) or err.code != 404:
+        return False
+    try:
+        return json.load(err).get("error") == "DK_LINES_NOT_POSTED"
+    except (ValueError, AttributeError):
+        return False
+
+
 def _flatten_scrape(results):
     """Scraper/DK payload -> closing-line rows.
 
@@ -184,8 +198,8 @@ def _classify(events, now, horizon, pre_games, final_games, seen, sport, week=No
             continue
         comps = (e.get("competitions") or [{}])[0].get("competitors") or []
         abbr = {c.get("homeAway"): (c.get("team") or {}).get("abbreviation") for c in comps}
-        if not abbr.get("away") or not abbr.get("home"):
-            continue
+        if not abbr.get("away") or not abbr.get("home") or "TBD" in abbr.values():
+            continue  # TBD: an undecided playoff matchup
         key = f"{sport}:{e['id']}"
         if key in seen:
             continue
@@ -314,7 +328,7 @@ def late_pass(base, now) -> int:
             _late_lock(base, g, t1, t2, tag)
             done += 1
         except Exception as e:
-            print(f"[late] {tag} FAILED: {e}", flush=True)
+            print(f"[late] {tag}: not posted yet" if not_posted(e) else f"[late] {tag} FAILED: {e}", flush=True)
         time.sleep(PACING_SECONDS)
     print(f"[late] {now.isoformat()} {done} game(s) near tip handled", flush=True)
     return 0
@@ -346,7 +360,7 @@ def main(argv=None, now=None) -> int:
     if board:
         boards = [board]
         if isinstance(board.get("week"), int):
-            for w in (board["week"] + 1, board["week"] + 2):
+            for w in range(board["week"] + 1, min(board["week"] + 2, NFL_LAST_WEEK) + 1):
                 try:
                     boards.append(get(args.base, f"/api/schedule-week?sport=NFL&week={w}", timeout=60))
                 except Exception as e:
@@ -361,7 +375,7 @@ def main(argv=None, now=None) -> int:
         scoreboard_games(sport, now, horizon, pre_games, final_games, seen)
     print(f"[lines] {len(pre_games)} pre-game, {len(final_games)} recent finals", flush=True)
 
-    ok = fail = 0
+    ok = fail = waiting = 0
     for i, g in enumerate(pre_games):
         tag = f"{g['sport']} {g['away']}@{g['home']} {g['date']}"
         # Pace the sweep so the site's token bucket keeps up (it refills at the
@@ -419,6 +433,10 @@ def main(argv=None, now=None) -> int:
                 except Exception as e:
                     print(f"[tracker] lock {tag} FAILED: {e}", flush=True)
         except Exception as e:
+            if not_posted(e):
+                print(f"[lines] {tag}: not posted yet", flush=True)
+                waiting += 1
+                continue
             print(f"[lines] {tag} FAILED: {e}", flush=True)
             fail += 1
 
@@ -474,7 +492,9 @@ def main(argv=None, now=None) -> int:
 
     # Once a day: drop ledger line snapshots nothing reads any more (settled
     # games > 3 days old keep only their closing + priced captures).
-    if now.hour == 9:
+    # Off unless LEDGER_COMPACT=1: it has never completed a run, so the first one
+    # deletes months of captures. Do that one by hand, after a backup.
+    if now.hour == 9 and os.environ.get("LEDGER_COMPACT") == "1":
         import subprocess
         from pathlib import Path
         here = Path(__file__).resolve().parent
@@ -485,7 +505,7 @@ def main(argv=None, now=None) -> int:
         except Exception as e:
             print(f"[ledger] compact FAILED: {e}", flush=True)
 
-    print(f"[lines] done: {ok} snapshotted, {fail} failed", flush=True)
+    print(f"[lines] done: {ok} snapshotted, {waiting} not posted, {fail} failed", flush=True)
     return 0 if fail == 0 else 2
 
 

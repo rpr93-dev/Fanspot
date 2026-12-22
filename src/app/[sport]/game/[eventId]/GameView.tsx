@@ -104,6 +104,7 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
   const [modelLoaded, setModelLoaded] = useState(false)
   const [oddsStatus, setOddsStatus] = useState<Record<string, 'loading' | 'found' | 'none' | 'no-game' | 'error'>>({})
   const [scraperError, setScraperError] = useState<string | null>(null)
+  const [scraperNotPosted, setScraperNotPosted] = useState(false)
   const [boxScoreGaveUp, setBoxScoreGaveUp] = useState(false)
   const tabDefaultedRef = useRef(false)
   // Once the reader picks a tab themselves, no automatic rule moves it again.
@@ -297,13 +298,21 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
           const scraperRes = await apiFetch('/api/dk-props', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ team: teamAbbr, opponent: opponentAbbr, gameDate, sport: sport.toLowerCase() }),
+            body: JSON.stringify({
+              team: teamAbbr, opponent: opponentAbbr, gameDate, sport: sport.toLowerCase(),
+              // picks the right game when the teams meet twice; NFL requests stay as they are
+              ...(sport !== 'NFL' ? { gameTime: game.date } : {}),
+            }),
           })
           if (scraperRes.ok) {
             const scraperJson = await scraperRes.json()
             if (scraperJson?.results) {
               setScraperData((prev) => ({ ...prev, [teamAbbr]: { ...scraperJson, scrapeTime: scraperJson.scrapedAt } }))
             }
+          } else if (scraperRes.status === 404) {
+            setScraperNotPosted(true)
+          } else {
+            throw new Error(`HTTP ${scraperRes.status}`)
           }
         } catch (err) {
           console.error(`[scraper] Failed for ${teamAbbr}:`, err)
@@ -624,6 +633,7 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
                   scraperLoading={mergedScraperLoading}
                   scraperData={mergedScraperData}
                   scraperError={scraperError}
+                  scraperNotPosted={scraperNotPosted}
                   isLive={isLive}
                   phase={isFinal ? 'final' : isLive ? 'live' : 'pre'}
                   liveBoxScore={boxScore}

@@ -49,10 +49,12 @@ def main(argv=None) -> int:
     ap.add_argument("--note")
     ap.add_argument("--ledger", help="ledger.json path (default prop-model/ledger/ledger.json)")
     ap.add_argument("--tracker", help="tracker.json path (default prop-model/tracker/tracker.json)")
+    ap.add_argument("--nba-tracker", help="compact-ledger: NBA tracker path (default prop-model/tracker/tracker-nba.json.gz)")
     ap.add_argument("--cache-dir", default=str(HERE / "cache"))
     ap.add_argument("--sport", choices=["nfl", "nba"], default="nfl")
     ap.add_argument("--no-fetch", action="store_true", help="NBA: read cached box scores only")
-    ap.add_argument("--dry-run", action="store_true", help="backfill-unders: report what would be created, write nothing")
+    ap.add_argument("--dry-run", action="store_true", 
+                    help="backfill-unders, compact-ledger: report what would change, write nothing")
     ap.add_argument("--now", help="backfill-unders: ISO clock override (only games tipped before it are replayed)")
     args = ap.parse_args(argv)
     if args.command == "compact-ledger":
@@ -120,20 +122,26 @@ def main(argv=None) -> int:
 
 
 def compact_main(args) -> int:
-    """Lock both trackers first (so every pick's capture is known), then compact."""
+    """Drop captures nothing reads any more. Holds the ledger lock throughout, so
+    captures arriving meanwhile wait and are kept."""
     from propmodel import ledger as L
     from propmodel.ledger_compact import compact, odds_times
     from propmodel.nba import tracker_nba as N
     try:
         lpath = Path(args.ledger) if args.ledger else L.ledger_path()
-        with L.LOCK:
+        nfl = Path(args.tracker) if args.tracker else T.tracker_path()
+        nba = N.tracker_path(Path(args.nba_tracker) if args.nba_tracker else None)
+        for path in (lpath, nfl, nba):
+            if not path.exists():  # without its picks we would delete the captures they were priced from
+                raise FileNotFoundError(f"{path} is missing; not compacting")
+        with L.ledger_lock(lpath):
+            before = lpath.stat().st_size
             data = L.read_ledger(lpath)
-            before = lpath.stat().st_size if lpath.exists() else 0
-            out = compact(data, odds_times(T.read_tracker(Path(args.tracker) if args.tracker else None),
-                                           N.read_tracker(None)))
-            if out["games"]:
+            out = compact(data, odds_times(T.read_tracker(nfl), N.read_tracker(nba)))
+            after = len(json.dumps(data, ensure_ascii=False).encode("utf-8")) if out["games"] else before
+            if out["games"] and not args.dry_run:
                 L.write_ledger(data, lpath)
-        out.update({"ok": True, "bytesBefore": before, "bytesAfter": lpath.stat().st_size if lpath.exists() else 0})
+        out.update({"ok": True, "dryRun": args.dry_run, "bytesBefore": before, "bytesAfter": after})
     except Exception as e:  # noqa: BLE001
         print(json.dumps({"ok": False, "error": type(e).__name__, "message": str(e)}))
         return 1

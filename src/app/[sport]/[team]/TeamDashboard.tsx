@@ -305,6 +305,7 @@ export function TeamDashboard({ sport, teamId, rankings }: { sport: string; team
   const [scraperLoading, setScraperLoading] = useState(false)
   const [scraperData, setScraperData] = useState<any>(null)
   const [scraperError, setScraperError] = useState<string | null>(null)
+  const [scraperNotPosted, setScraperNotPosted] = useState(false)
   const [hasAutoScraped, setHasAutoScraped] = useState(false)
   const [oddsStatus, setOddsStatus] = useState<'loading' | 'found' | 'none' | 'no-game' | 'error'>('loading')
   const liveGameIdRef = useRef<string | null>(null)
@@ -424,6 +425,7 @@ export function TeamDashboard({ sport, teamId, rankings }: { sport: string; team
     setHasAutoScraped(false)
     setScraperData(null)
     setScraperError(null)
+    setScraperNotPosted(false)
   }, [teamId, sport])
 
   // Auto-scrape DraftKings lines via Docker the second a team page loads
@@ -444,15 +446,21 @@ export function TeamDashboard({ sport, teamId, rankings }: { sport: string; team
         opponent: data.upcoming.opponentAbbr,
         gameDate: (data.upcoming.eventDate ?? data.upcoming.date ?? '').replace(/\D/g, ''),
         sport: team.sport.toUpperCase(),
+        // picks the right game when the teams meet twice; NFL requests stay as they are
+        ...(team.sport.toUpperCase() !== 'NFL' && data.upcoming.kickoff ? { gameTime: data.upcoming.kickoff } : {}),
       }),
       signal: AbortSignal.timeout(120_000),
     })
       .then((res) => {
-        if (!res.ok) throw new Error(`Scraper returned ${res.status}`)
+        if (!res.ok && res.status !== 404) throw new Error(`Scraper returned ${res.status}`)
         return res.json()
       })
       .then((json) => {
         if (cancelled) return
+        if (json.error) {
+          setScraperNotPosted(true)
+          return
+        }
         // Normalize to the panel's shape: the book map under `.results`
         // (matches the Docker scraper's inner `results` block).
         setScraperData({ results: json.results ?? {}, totalProps: json.totalProps ?? 0, scrapeTime: json.scrapedAt, source: json.source ?? null })
@@ -958,6 +966,7 @@ export function TeamDashboard({ sport, teamId, rankings }: { sport: string; team
             scraperLoading={scraperLoading}
             scraperData={scraperData}
             scraperError={scraperError}
+            scraperNotPosted={scraperNotPosted}
             isLive={isLiveGame}
             liveBoxScore={liveBoxScore}
           />
@@ -1009,6 +1018,7 @@ export function TeamDashboard({ sport, teamId, rankings }: { sport: string; team
                 scraperLoading={scraperLoading}
                 scraperData={scraperData}
                 scraperError={scraperError}
+                scraperNotPosted={scraperNotPosted}
                 isLive
                 phase="live"
                 liveBoxScore={liveBoxScore}
