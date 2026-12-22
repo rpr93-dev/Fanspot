@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ErrorState } from '@/components/feedback'
 import type { AdvancedSport, MetricDef, NextGenPlayerCategory, NextGenPlayerResponse } from '@/lib/advanced-stats/types'
 import { formatStat, throughText, weekLabel } from '@/lib/advanced-stats/view'
-import { DataNotices, MetricList, SelectField, SourceNote, mainMetric, niceTicks, useAdvancedStats, useWidth } from './shared'
+import { DataNotices, MetricList, SelectField, SourceNote, explains, mainMetric, niceTicks, useAdvancedStats, useWidth } from './shared'
 
 const MAIN_CATEGORY: Record<string, string> = { QB: 'passing', RB: 'rushing', FB: 'rushing', WR: 'receiving', TE: 'receiving' }
 
@@ -88,7 +88,7 @@ export function PlayerNextGen({ sport, playerId }: { sport: AdvancedSport; playe
             <h3 className="fs-title text-lg">Week by week</h3>
             <SelectField label="Stat" className="w-56 max-w-full" value={trend.key} onChange={setTrendKey} options={category.metrics.map((m) => ({ value: m.key, label: m.label }))} />
           </div>
-          <p className="fs-meta mt-2">{trend.description}</p>
+          {explains(trend) && <p className="fs-meta mt-2">{trend.description}</p>}
           <WeekTrend weekly={category.weekly} metric={trend} season={data.season} />
         </div>
       )}

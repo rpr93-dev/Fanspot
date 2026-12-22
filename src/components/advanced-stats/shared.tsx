@@ -200,7 +200,7 @@ export function SourceNote({ data, className = '' }: { data: AdvancedMeta; class
 }
 
 /** The explanation, unless it only repeats the label ("Targets."). */
-const explains = (m: MetricDef) => m.description !== `${m.label}.`
+export const explains = (m: MetricDef) => m.description !== `${m.label}.`
 
 /** What the sorted column measures, right above the table. */
 export function MetricLine({ metric }: { metric: MetricDef }) {

@@ -89,11 +89,11 @@ export function RankScatter({ sport, teams, offense, defense }: {
           </svg>
         )}
         {active && x && y && (
-          <div aria-hidden="true" className="absolute z-10 pointer-events-none fs-panel-2 shadow-xl px-3 py-2 text-sm w-56"
-            style={{ left: Math.min(Math.max(x.at(active.xv) - 112, 0), width - 224), ...(y.at(active.yv) > height / 2 ? { bottom: height - y.at(active.yv) + 24 } : { top: y.at(active.yv) + 24 }) }}>
+          <div aria-hidden="true" className="absolute z-10 pointer-events-none fs-panel-2 shadow-xl px-3 py-2 text-sm w-64"
+            style={{ left: Math.min(Math.max(x.at(active.xv) - 128, 0), width - 256), ...(y.at(active.yv) > height / 2 ? { bottom: height - y.at(active.yv) + 24 } : { top: y.at(active.yv) + 24 }) }}>
             <p className="font-bold">{active.team.name}</p>
             {([[offense, active.x], [defense, active.y]] as const).map(([m, v]) => (
-              <p key={m.label} className="fs-meta mt-1"><b className="text-fs-text">{formatStat(v.value, m, true)}</b> {m.label.toLowerCase().replace(/^epa/, 'EPA')}, rank {rankText(v)}</p>
+              <p key={m.label} className="fs-meta mt-1"><b className="text-fs-text">{formatStat(v.value, m, true)}</b> {m.label.toLowerCase().replace(/^epa/, 'EPA')}, <span className="whitespace-nowrap">rank {rankText(v)}</span></p>
             ))}
           </div>
         )}
