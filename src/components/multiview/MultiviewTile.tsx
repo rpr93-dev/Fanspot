@@ -12,7 +12,7 @@ import { EmptyState, ErrorState } from '@/components/feedback'
 import { useLivePoll } from '@/hooks/useLivePoll'
 import {
   SPORT_SLUGS,
-  formatTipoff,
+  tipoffLabel,
   applyBoxScore,
   gamePollMs,
   normalizeEvent,
@@ -292,7 +292,7 @@ function GameTile({
             <span className="min-w-0 flex-1 flex justify-end">
               <TeamIdentity abbr={game.home.abbr} name={game.home.name} logo={game.home.logo} size="sm" />
             </span>
-            <GameStatusBadge status={game.status} compactLabel={game.status.phase === 'pre' ? formatTipoff(game.date) : undefined} />
+            <GameStatusBadge status={game.status} compactLabel={game.status.phase === 'pre' ? tipoffLabel(game) : undefined} />
           </div>
         )
       }

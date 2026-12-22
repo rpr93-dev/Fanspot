@@ -231,6 +231,8 @@ export interface NormalizedGame {
   /** Regular-season week number; null in preseason and the playoffs. */
   week?: number | null
   seasonType: number | null
+  /** The day is known but the start time is not; `date` then holds a placeholder time. */
+  timeTbd?: boolean
   venueName: string | null
   venueCity: string | null
   broadcast: string | null
@@ -311,6 +313,7 @@ export function normalizeEvent(sport: SportKey, event: any): NormalizedGame | nu
           : null,
     week: regularSeasonWeek(event),
     seasonType,
+    timeTbd: comp.timeValid === false || /\bTBD\b/.test(status.shortDetail),
     venueName: typeof venue.fullName === 'string' ? venue.fullName : null,
     venueCity:
       typeof venue.address?.city === 'string'
@@ -487,6 +490,22 @@ export function formatTipoff(iso: string): string {
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
+/** A game's local start time, or "Time TBD" while the league has not set one. */
+export function tipoffLabel(game: Pick<NormalizedGame, 'date' | 'timeTbd'>): string {
+  return game.timeTbd ? 'Time TBD' : formatTipoff(game.date)
+}
+
+/**
+ * "Sun, Jan 10, 1:00 PM", or "Sun, Jan 10, time TBD". An unset time is midnight
+ * Eastern in the feed, so its day is read in Eastern time wherever the reader is.
+ */
+export function startLabel(iso: string, timeTbd: boolean | undefined, timeZone?: string): string {
+  const day = { weekday: 'short', month: 'short', day: 'numeric' } as const
+  return timeTbd
+    ? `${new Date(iso).toLocaleDateString('en-US', { ...day, timeZone: 'America/New_York' })}, time TBD`
+    : new Date(iso).toLocaleString('en-US', { ...day, hour: 'numeric', minute: '2-digit', timeZone })
+}
+
 /* ------------------------------------------------------------------ */
 /* Player                                                              */
 /* ------------------------------------------------------------------ */
@@ -558,7 +577,8 @@ export function attachStoryTeams<T extends { title: string; snippet: string; lea
   for (const t of teams) {
     if (t.sport !== league) continue
     const nick = t.name.split(' ').slice(-1)[0].toLowerCase()
-    if (nick.length > 2 && text.includes(nick)) ids.push(t.id)
+    // Whole words: "nets" is inside "hornets".
+    if (nick.length > 2 && new RegExp(`\\b${nick}\\b`).test(text)) ids.push(t.id)
   }
   void idx
   return { ...story, teamIds: ids }

@@ -7,7 +7,7 @@ import { EmptyState, ErrorState } from '@/components/feedback'
 import { useLivePoll } from '@/hooks/useLivePoll'
 import {
   SPORT_KEYS,
-  formatTipoff,
+  tipoffLabel,
   relevanceSort,
   todayKey,
   type NormalizedGame,
@@ -145,7 +145,7 @@ export function MultiviewPicker({
                 ? (shown.status.shortDetail ?? clock) || 'LIVE'
                 : shown.status.phase === 'final'
                   ? 'Final'
-                  : formatTipoff(shown.date)
+                  : tipoffLabel(shown)
             return (
               <li key={key}>
                 <button

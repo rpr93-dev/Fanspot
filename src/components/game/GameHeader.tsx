@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { sportPath } from '@/data/teams'
 import { AmbientColors } from '@/components/AmbientTheme'
 import { teamAccent } from '@/lib/teamColor'
-import { findFanspotTeam, formatTipoff, type NormalizedGame, type SportKey } from '@/lib/models'
+import { findFanspotTeam, tipoffLabel, type NormalizedGame, type SportKey } from '@/lib/models'
 import { GameStatusBadge } from '@/components/scoreboard/GameStatusBadge'
 import { TeamIdentity } from '@/components/scoreboard/TeamIdentity'
 
@@ -14,9 +14,10 @@ function teamHref(sport: SportKey, abbr: string): string | null {
   return t ? `/${sportPath[t.sport]}/${t.id}` : null
 }
 
-function Score({ value, small }: { value: string; small?: boolean }) {
+function Score({ value }: { value: string }) {
   return (
-    <span className={`fs-mono font-bold tabular-nums ${small ? 'text-2xl' : 'text-4xl sm:text-5xl'}`}>
+    // Three digits a side do not fit beside the logos on a phone at full size.
+    <span className={`fs-mono font-bold tabular-nums sm:text-5xl ${value.length > 2 ? 'text-[1.7rem]' : 'text-4xl'}`}>
       {value || '–'}
     </span>
   )
@@ -65,24 +66,31 @@ export function GameHeader({ game }: { game: NormalizedGame }) {
     >
       {/* Light the whole page in both teams' colours while this game is open. */}
       <AmbientColors a={awayColor} b={homeColor} />
+      <h1 className="sr-only">{away.name} at {home.name}</h1>
       <div className="flex items-center justify-between gap-2 mb-4 flex-wrap">
         <span className="fs-meta truncate">
           {game.weekText ?? game.sport} · {dateStr}
-          {status.phase === 'pre' && game.date ? ` · ${formatTipoff(game.date)}` : ''}
+          {status.phase === 'pre' && game.date ? ` · ${tipoffLabel(game)}` : ''}
         </span>
         <GameStatusBadge status={status} />
       </div>
 
       <div className="flex items-start justify-between gap-3 sm:gap-6">
         {side(away, awayHref, 'left')}
-        <div className="flex items-center gap-3 sm:gap-6 shrink-0 pt-1">
+        <div className="flex items-center gap-2 sm:gap-6 shrink-0 pt-1">
           {/* Scheduled games report 0–0 from the feed; a dash reads as "not
               started", while a live 0–0 still shows real zeros. */}
           <Score value={status.phase === 'pre' ? '' : away.scoreDisplay} />
           <span className="fs-meta" aria-hidden="true">
-            {status.phase === 'live' && status.periodLabel && status.clock
-              ? `${status.periodLabel} ${status.clock}`
-              : '@'}
+            {status.phase === 'live' && status.periodLabel && status.clock ? (
+              <>
+                {/* The badge above carries the clock on phones, where this has no room. */}
+                <span className="hidden sm:inline">{`${status.periodLabel} ${status.clock}`}</span>
+                <span className="sm:hidden">@</span>
+              </>
+            ) : (
+              '@'
+            )}
           </span>
           <Score value={status.phase === 'pre' ? '' : home.scoreDisplay} />
         </div>

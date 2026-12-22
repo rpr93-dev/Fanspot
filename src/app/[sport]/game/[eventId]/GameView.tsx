@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, SkeletonRows } from '@/components/feedback'
 import { useLivePoll } from '@/hooks/useLivePoll'
 import { getEspnAbbr } from '@/lib/sports-api'
 import { multiviewHref } from '@/lib/multiview'
-import { applyBoxScore, gamePollMs, normalizeEvent, normalizeSportKey, type NormalizedGame, type SportKey } from '@/lib/models'
+import { applyBoxScore, gamePollMs, normalizeEvent, normalizeSportKey, startLabel, type NormalizedGame, type SportKey } from '@/lib/models'
 import type { NormalizedPlay } from '@/lib/plays'
 
 type TabId = 'summary' | 'watch' | 'box' | 'plays' | 'teams' | 'model'
@@ -359,13 +359,7 @@ export function GameView({ sportParam, eventId }: { sportParam: string; eventId:
   const eventDate = game?.date?.slice(0, 10).replace(/-/g, '')
   const isPreseason = game?.seasonType === 1
   const kickoffLabel = game
-    ? new Date(game.date).toLocaleString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
+    ? startLabel(game.date, game.timeTbd)
     : ''
 
   // Command workspace slots. These reuse the exact components the tabs render

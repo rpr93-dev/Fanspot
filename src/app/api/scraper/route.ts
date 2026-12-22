@@ -106,13 +106,18 @@ export async function POST(request: Request) {
 }
 
 /**
- * GET /api/scraper/results
- *   Get latest scraped results.
+ * GET /api/scraper?date=YYYYMMDD (or ?game=NFL_NE_SEA_20260913)
+ *   Stored scrape results for one day or one game.
  */
 export async function GET(request: Request) {
+  const limited = checkRateLimit(request, 'scraper-results')
+  if (limited) return limited
+
   const { searchParams } = new URL(request.url)
   const date = searchParams.get('date')
   const game = searchParams.get('game')
+  // Everything the scraper has ever stored is ~7 MB: ask for one game or one day.
+  if (!date && !game) return invalidParam('date or game is required')
   if (date && !DATE_RE.test(date)) {
     return invalidParam('date must be YYYYMMDD')
   }

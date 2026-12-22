@@ -6,7 +6,7 @@ import type { NormalizedGame, SportKey } from '@/lib/models'
 import { ErrorState } from '@/components/feedback'
 import { PlayerHeadshot } from '@/components/PlayerHeadshot'
 import { teamAccent } from '@/lib/teamColor'
-import { formatTipoff } from '@/lib/models'
+import { tipoffLabel } from '@/lib/models'
 import { AmbientColors } from '@/components/AmbientTheme'
 import { fairChances, playersToWatch, type GamePreview, type PreviewTeam } from '@/lib/gamePreview'
 
@@ -289,7 +289,7 @@ export function PreviewHeader({ game: g, preview, actions, as: H = 'h2' }: { gam
               {fin ? `${g.away.name.split(' ').pop()} ${g.away.scoreDisplay}, ${g.home.name.split(' ').pop()} ${g.home.scoreDisplay}` : `${g.away.name.split(' ').pop()} at ${g.home.name.split(' ').pop()}`}
             </H>
             <p className="text-fs-text/75 mt-2">
-              {fin ? 'Final. ' : g.status.phase === 'live' ? `Live, ${g.status.shortDetail ?? ''}. ` : `${formatTipoff(g.date)}. `}
+              {fin ? 'Final. ' : g.status.phase === 'live' ? `Live, ${g.status.shortDetail ?? ''}. ` : `${tipoffLabel(g)}. `}
               {g.venueName ? `${g.venueName}${g.venueCity ? `, ${g.venueCity}` : ''}.` : ''}
               {g.broadcast ? ` On ${g.broadcast}.` : ''}
             </p>

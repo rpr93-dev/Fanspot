@@ -9,7 +9,7 @@ import {
   relevanceSort,
   shiftDateKey,
   todayKey,
-  formatTipoff,
+  tipoffLabel,
   SPORT_KEYS,
   SPORT_SLUGS,
   type NormalizedGame,
@@ -219,7 +219,7 @@ function SlateRow({ game: g, date, active }: { game: NormalizedGame; date: strin
   const homeC = teamAccent(g.sport, g.home.abbr) ?? 'transparent'
   const when = live
     ? g.status.periodLabel && g.status.clock ? `${g.status.periodLabel} ${g.status.clock}` : 'Live'
-    : fin ? 'Final' : formatTipoff(g.date)
+    : fin ? 'Final' : tipoffLabel(g)
   const side = (s: typeof g.away, line: string | null) => (
     <span className="tn-side">
       {s.logo ? <img src={s.logo} alt="" className="w-[22px] h-[22px] object-contain" loading="lazy" /> : <span className="w-[22px]" />}
@@ -314,7 +314,7 @@ function Overview({ games, date, today }: { games: NormalizedGame[]; date: strin
                     {g.away.name.split(' ').pop()} at {g.home.name.split(' ').pop()}
                   </b>
                   <span className="text-fs-muted-2 text-sm">
-                    {g.sport}, {isFinal(g) ? `final ${g.away.scoreDisplay}–${g.home.scoreDisplay}` : g.status.phase === 'live' ? 'live now' : formatTipoff(g.date)}
+                    {g.sport}, {isFinal(g) ? `final ${g.away.scoreDisplay}–${g.home.scoreDisplay}` : g.status.phase === 'live' ? 'live now' : tipoffLabel(g)}
                   </span>
                   {why(g) && <span className="text-sm text-fs-text/80">{why(g)}</span>}
                 </Link>

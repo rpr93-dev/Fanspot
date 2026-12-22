@@ -30,8 +30,8 @@ function sweep(now: number): void {
   if (now - lastSweep < 60_000) return
   lastSweep = now
   for (const [key, b] of buckets) {
-    // Anything empty for 5+ minutes is not worth remembering.
-    if (b.tokens <= 0 && now - b.last > 5 * 60_000) buckets.delete(key)
+    // Idle this long, a bucket is full again: the same as never having seen the client.
+    if (now - b.last > 5 * 60_000) buckets.delete(key)
   }
 }
 
@@ -76,6 +76,11 @@ export function checkRateLimit(
   }
   bucket.tokens -= 1
   return null
+}
+
+/** Test helper: how many clients are remembered. */
+export function rateLimitSize(): number {
+  return buckets.size
 }
 
 /** Test helper: wipe all buckets. */

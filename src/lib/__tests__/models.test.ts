@@ -281,6 +281,9 @@ describe('attachStoryTeams', () => {
     const s = attachStoryTeams({ title: 'Chiefs trade for star receiver', snippet: '', league: 'nfl' })
     expect(s.teamIds).toContain('kc')
   })
+  it('matches whole words only', () => {
+    expect(attachStoryTeams({ title: "Hornets' LaMelo Ball out", snippet: '', league: 'nba' }).teamIds).toEqual(['cha'])
+  })
   it('ignores other leagues', () => {
     const s = attachStoryTeams({ title: 'Chiefs win again', snippet: '', league: 'nba' })
     expect(s.teamIds).not.toContain('kc')

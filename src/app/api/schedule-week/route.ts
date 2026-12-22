@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   let weekNum: number
   if (weekParam) {
     weekNum = parseInt(weekParam, 10)
-    if (isNaN(weekNum) || weekNum < 1 || weekNum > 18) {
+    if (!/^\d{1,2}$/.test(weekParam) || weekNum < 1 || weekNum > 18) {
       return NextResponse.json({ error: 'Invalid week for NFL' }, { status: 400 })
     }
   } else {

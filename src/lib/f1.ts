@@ -77,6 +77,13 @@ export interface F1LiveSnapshot {
   fetchedAt: string
 }
 
+/** Where a car finished, from Jolpica's positionText: a place, or why it has none. */
+export function finishLabel(positionText: string | null | undefined): string {
+  if (!positionText) return '–'
+  if (/^\d+$/.test(positionText)) return `P${positionText}`
+  return ({ R: 'DNF', D: 'DSQ', E: 'EXC', F: 'DNQ', N: 'NC', W: 'DNS' } as Record<string, string>)[positionText] ?? positionText
+}
+
 /** OpenF1/Jolpica team_name -> local constructor abbreviation (teams.ts). */
 export const F1_TEAM_ABBR: Record<string, string> = {
   McLaren: 'MCL',
