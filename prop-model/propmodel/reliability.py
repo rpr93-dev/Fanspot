@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import logging
 import pickle
 import os
@@ -121,11 +122,11 @@ class DiskCache:
     def set(self, key: str, value: Any) -> None:
         pk, js = self._paths(key)
         if isinstance(value, pd.DataFrame):
-            tmp = self.dir / f"{key}.pkl.tmp"
+            tmp = self.dir / f"{key}.pkl.{os.getpid()}.{threading.get_ident()}.tmp"
             value.to_pickle(tmp)
             os.replace(tmp, pk)
         else:
-            tmp = self.dir / f"{key}.json.tmp"
+            tmp = self.dir / f"{key}.json.{os.getpid()}.{threading.get_ident()}.tmp"
             tmp.write_text(json.dumps(value, default=str), encoding="utf-8")
             os.replace(tmp, js)
 

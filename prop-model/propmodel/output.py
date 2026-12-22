@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import os
 from datetime import date
 from pathlib import Path
@@ -93,7 +94,7 @@ def write_table(df: pd.DataFrame, path: str | Path) -> Path:
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     if path.suffix.lower() == ".csv":
         # Lists don't survive CSV round-trips: encode them as JSON strings so
         # a CSV reader sees the same shape the JSON writer emits natively.

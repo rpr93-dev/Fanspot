@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { teams, sportConfig } from '@/data/teams'
 import NextGamePanel from '@/components/NextGamePanel'
+import { teamAccent } from '@/lib/teamColor'
 import { GameShell } from '@/components/game-hub/GameShell'
 import { GameStatsSection, LastPlayBlock, StatComparisonTable } from '@/components/box-score/GameStatsSection'
 import { LiveGameSummary } from '@/components/game/GameSummary'
@@ -624,7 +625,7 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
                   eventDate={eventDate}
                   eventDateIso={game.date}
                   week={sport === 'NFL' ? game.week : null}
-                  teamColor={config.color}
+                  teamColor={teamAccent(sport, teamsInfo.away.abbr) ?? config.color}
                   teamName={teamsInfo.away.name}
                   opponentName={teamsInfo.home.name}
                   odds={odds[teamsInfo.away.abbr]}
