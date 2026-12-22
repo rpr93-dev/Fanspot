@@ -79,7 +79,8 @@ export function leadersSeasonYear(sport: SportKey, now: Date = new Date()): numb
     case 'NFL': return month >= 8 ? year : year - 1
     case 'NBA':
     case 'NHL': return month >= 10 ? year + 1 : year
-    case 'MLB':
+    // Opening Day is in the last week of March; until then the new season has no stats.
+    case 'MLB': return month > 3 || (month === 3 && now.getDate() >= 24) ? year : year - 1
     case 'F1': return year
   }
 }

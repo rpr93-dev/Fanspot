@@ -4,6 +4,7 @@ import { apiFetch } from '@/lib/api-base'
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { dispScore, isFinalGame, isLiveGame, isPrimetime } from '@/lib/scheduleWeek'
+import { startLabel } from '@/lib/models'
 import { GameCard, type GameCardPhase } from '@/components/scoreboard/GameCard'
 import { EmptyState, ErrorState } from '@/components/feedback'
 import { NFL_REGULAR_WEEKS, NFL_WEEKS, nflWeekLabel } from '@/lib/season-types'
@@ -171,16 +172,8 @@ export default function WeeklySchedule({
             const isLive = isLiveGame(game)
             const detail = gameDetail(game)
             const phase: GameCardPhase = isCompleted ? 'final' : isLive ? 'live' : 'pre'
-            const kickoff = new Date(game.date).toLocaleString('en-US', {
-              weekday: 'short',
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit',
-              timeZone: 'America/New_York',
-            })
-            // Until a slot is set ESPN sends midnight Eastern.
-            const kickoffText = comp?.timeValid === false ? `${kickoff.replace(/, [^,]*$/, '')}, time TBD` : `${kickoff} ET`
+            const timeTbd = comp?.timeValid === false
+            const kickoff = `${startLabel(game.date, timeTbd, 'America/New_York')}${timeTbd ? '' : ' ET'}`
 
             return (
               <GameCard
@@ -203,7 +196,7 @@ export default function WeeklySchedule({
                   winner: homeTeam?.winner ?? null,
                 }}
                 liveStatsEventId={isLive ? game.id : null}
-                footer={phase === 'pre' ? <p className="text-xs text-fs-muted">{kickoffText}</p> : null}
+                footer={phase === 'pre' ? <p className="text-xs text-fs-muted">{kickoff}</p> : null}
               />
             )
           })}

@@ -23,6 +23,15 @@ const envelope = (scrape: string, cached?: boolean) => JSON.stringify({
 })
 
 describe('/api/dk-props cache policy', () => {
+  it('an undecided team is "not posted" without running any scraper', async () => {
+    const { POST } = await import('../route')
+    const before = runs.length
+    const res = await POST(body({ team: 'TBD', opponent: 'TBD', fresh: true }))
+    expect(res.status).toBe(404)
+    expect((await res.json()).error).toBe('DK_LINES_NOT_POSTED')
+    expect(runs.length).toBe(before)
+  })
+
   it('NFL: python always runs with --no-cache; the request itself is unchanged', async () => {
     const { POST } = await import('../route')
     nextStdout = envelope('2026-12-14T16:00:05+00:00')

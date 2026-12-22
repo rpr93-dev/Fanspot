@@ -56,6 +56,13 @@ describe('extractLastPlay', () => {
     expect(extractLastPlay({ drives: { current: 'garbage' } })).toBeNull()
   })
 
+  it('a timeout at midfield is not a goal-line snap (ESPN sends 0 yards to go)', () => {
+    const at = (yardsToEndzone: number) =>
+      extractLastPlay({ drives: { current: { plays: [play('Timeout #1', { start: { down: 1, distance: 10, yardsToEndzone, yardLine: 50, possessionText: '50' } })] } } })
+    expect(at(0)?.yardLine).toBeNull()
+    expect(at(1)?.yardLine).toBe(1)
+  })
+
   it('flags scoring plays', () => {
     const lp = extractLastPlay({
       drives: { current: { plays: [play('Touchdown!', { scoringPlay: true })] } },

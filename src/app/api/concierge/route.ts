@@ -67,7 +67,7 @@ export async function POST(request: Request) {
 
     const resolvedFocus = focusAreas?.length ? focusAreas : []
     const resolvedStyle = style ?? 'Normal'
-    const cacheKey = `concierge:${sport}:${teamId}:${pageType}:${resolvedFocus.sort().join(',')}:${resolvedStyle}:${question ? hashQuestion(question) : 'none'}`
+    const cacheKey = `concierge:${sport}:${teamId}:${pageType}:${eventId || 'none'}:${resolvedFocus.sort().join(',')}:${resolvedStyle}:${question ? hashQuestion(question) : 'none'}`
 
     const cached = getCached<string>(cacheKey)
     if (cached && isCachedFresh(cached, TTL.AI_RESPONSE)) {
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
       origin,
     )
 
-    const content = await generateAIAnalysis(pageType, resolvedFocus, context, resolvedStyle, question || undefined)
+    const content = await generateAIAnalysis(pageType, resolvedFocus, context, resolvedStyle, question || undefined, eventId ? String(eventId) : undefined)
 
     setCachedChecked(cacheKey, content)
 

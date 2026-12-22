@@ -1,12 +1,10 @@
 import { NextResponse } from 'next/server'
-import { TTL } from '@/lib/cache/ttl'
-import { fetchOrCache } from '@/lib/cache/cacheService'
 import { isValidEventId, invalidParam } from '@/lib/api-validation'
 import { liveSideStats } from '@/lib/scheduleWeek'
-import { espnFetch } from '@/lib/espn-fetch'
+import { fetchGameSummary } from '@/lib/gameSummary'
 
 /** Compact head-to-head team stat lines for a single game (live or final),
- *  derived from the ESPN summary boxscore with a live-cadence cache. */
+ *  derived from the ESPN summary boxscore the game page also reads. */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const eventId = searchParams.get('eventId')
@@ -19,17 +17,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    const data = await fetchOrCache(
-      `gamestats:${eventId}`,
-      TTL.LIVE_SCORE,
-      async () => {
-        const res = await espnFetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${eventId}`,
-          { signal: AbortSignal.timeout(10000) },
-        )
-        if (!res.ok) throw new Error(`ESPN summary error ${res.status}`)
-        return await res.json()
-      },
-    )
+    const data = await fetchGameSummary('football/nfl', eventId)
+    if (!data) return NextResponse.json({ error: 'GAME_NOT_FOUND', message: 'Game not found' }, { status: 404 })
 
     const sides = liveSideStats(data?.boxscore)
     const status = data?.header?.competitions?.[0]?.status?.type ?? null

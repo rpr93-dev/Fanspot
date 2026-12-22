@@ -39,6 +39,9 @@ describe('leadersSeasonYear', () => {
     expect(leadersSeasonYear('NBA', new Date(2026, 10, 15))).toBe(2027) // Nov: 2026-27 underway
     expect(leadersSeasonYear('NHL', new Date(2027, 1, 1))).toBe(2027) // Feb: 2026-27 mid-season
     expect(leadersSeasonYear('MLB', new Date(2026, 8, 14))).toBe(2026)
+    // January is still last season for baseball: ESPN has no 2027 stats before Opening Day.
+    expect(leadersSeasonYear('MLB', new Date(2027, 0, 2))).toBe(2026)
+    expect(leadersSeasonYear('MLB', new Date(2027, 2, 28))).toBe(2027)
   })
 })
 

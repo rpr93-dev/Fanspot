@@ -16,6 +16,8 @@ import {
   attachStoryTeams,
   normalizeSportKey,
   findFanspotTeam,
+  applyBoxScore,
+  gamePollMs,
   type NormalizedGame,
 } from '../models'
 
@@ -279,8 +281,70 @@ describe('attachStoryTeams', () => {
     const s = attachStoryTeams({ title: 'Chiefs trade for star receiver', snippet: '', league: 'nfl' })
     expect(s.teamIds).toContain('kc')
   })
+  it('matches whole words only', () => {
+    expect(attachStoryTeams({ title: "Hornets' LaMelo Ball out", snippet: '', league: 'nba' }).teamIds).toEqual(['cha'])
+  })
   it('ignores other leagues', () => {
     const s = attachStoryTeams({ title: 'Chiefs win again', snippet: '', league: 'nba' })
     expect(s.teamIds).not.toContain('kc')
+  })
+})
+
+describe('live game updates', () => {
+  const open = (over: Record<string, any> = {}): NormalizedGame => ({
+    ...normalizeEvent('NBA', rawEvent())!,
+    sport: 'NBA',
+    status: normalizeStatus({ state: 'in', shortDetail: '3:03 - 2nd' }, 'NBA', { displayClock: '3:03', period: 2 }),
+    ...over,
+  })
+  const box = (status: Record<string, unknown>, away = '100', home = '107') => ({
+    status,
+    teams: [
+      { abbreviation: 'KC', score: { displayValue: away } },
+      { abbreviation: 'BUF', score: { displayValue: home } },
+    ],
+  })
+
+  it('moves the score, clock and quarter together', () => {
+    const g = applyBoxScore(open(), box({ state: 'in', completed: false, shortDetail: '11:40 - 3rd', displayClock: '11:40', period: 3 }))
+    expect([g.away.score, g.home.scoreDisplay]).toEqual([100, '107'])
+    expect(g.status).toMatchObject({ phase: 'live', clock: '11:40', period: 3, periodLabel: 'Q3', shortDetail: '11:40 - 3rd' })
+  })
+
+  it('takes the last score with the final whistle', () => {
+    const g = applyBoxScore(open(), box({ state: 'post', completed: true, shortDetail: 'Final/OT' }))
+    expect(g.status).toMatchObject({ phase: 'final', completed: true, clock: null, shortDetail: 'Final/OT' })
+    expect([g.away.score, g.home.score]).toEqual([100, 107])
+  })
+
+  it('never goes back: a lagging feed cannot reopen a final or un-start a live game', () => {
+    const final = open({ status: normalizeStatus({ state: 'post', completed: true }) })
+    expect(applyBoxScore(final, box({ state: 'in', completed: false }))).toBe(final)
+    const live = open()
+    expect(applyBoxScore(live, box({ state: 'pre', completed: false }))).toBe(live)
+    expect(applyBoxScore(live, null)).toBe(live)
+  })
+
+  it('keeps a real zero and keeps the old score when the feed has none', () => {
+    const g = applyBoxScore(open(), { status: { state: 'in' }, teams: [{ abbreviation: 'KC', score: { displayValue: '0' } }, { abbreviation: 'BUF' }] })
+    expect([g.away.score, g.home.score]).toEqual([0, 21])
+  })
+
+  it('shows the break, not a stopped clock', () => {
+    const half = normalizeStatus({ state: 'in', name: 'STATUS_HALFTIME', description: 'Halftime', shortDetail: 'Halftime' }, 'NBA', { displayClock: '0.1', period: 2 })
+    expect(half).toMatchObject({ phase: 'live', clock: null, shortDetail: 'Halftime' })
+    const intermission = normalizeStatus({ state: 'in', name: 'STATUS_END_PERIOD', description: 'End of Period', shortDetail: 'End of 1st' }, 'NHL', { displayClock: '0:00', period: 1 })
+    expect(intermission.clock).toBeNull()
+  })
+
+  it('polls by how close the game is', () => {
+    const now = Date.parse('2026-12-22T00:00:00Z')
+    const at = (iso: string, state = 'pre') => gamePollMs({ date: iso, status: normalizeStatus({ state, completed: state === 'post' }) }, now)
+    expect(at('2026-12-21T23:00:00Z', 'in')).toBe(15_000)
+    expect(at('2026-12-22T00:05:00Z')).toBe(60_000)
+    expect(at('2026-12-21T23:30:00Z')).toBe(60_000) // late start
+    expect(at('2026-12-22T00:40:00Z')).toBe(30 * 60_000)
+    expect(at('2026-12-25T00:00:00Z')).toBe(60 * 60_000)
+    expect(at('2026-12-21T20:00:00Z', 'post')).toBeNull()
   })
 })

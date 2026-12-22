@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
 import { isValidSeason, isValidEventId } from '@/lib/api-validation'
-import { fetchJolpica, fetchMeetings, fetchSessionsByMeeting, fetchSessionResult, fetchDrivers } from '@/lib/f1-server'
+import { fetchJolpicaSeason, hasRaces, fetchMeetings, fetchSessionsByMeeting, fetchSessionResult, fetchDrivers } from '@/lib/f1-server'
 import { F1_TEAM_ABBR, sessionState } from '@/lib/f1'
 
 /**
@@ -108,10 +108,10 @@ async function fetchFinalDrivers(sessionKey: number | string): Promise<any[]> {
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
-  const seasonParam = searchParams.get('season') ?? String(new Date().getFullYear())
+  const seasonParam = searchParams.get('season')
   const roundParam = searchParams.get('round')
   const meetingParam = searchParams.get('meeting_key')
-  if (!isValidSeason(seasonParam)) {
+  if (seasonParam != null && !isValidSeason(seasonParam)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'season must be a 4-digit year' }, { status: 400 })
   }
   if (roundParam && !isValidEventId(roundParam)) {
@@ -124,15 +124,18 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'round or meeting_key required' }, { status: 400 })
   }
 
-  const key = `f1:weekend:${seasonParam}:${roundParam ?? `m${meetingParam}`}`
+  const key = `f1:weekend:${seasonParam ?? 'current'}:${roundParam ?? `m${meetingParam}`}`
   const cached = getCached<any>(key)
   if (cached && isFresh(cached.ts, TTL_MS)) return NextResponse.json(cached.data)
 
   try {
     // Jolpica round info (circuit, locality, date) — skipped for meeting_key lookups.
     let race: any = null
+    let season = seasonParam ?? String(new Date().getUTCFullYear())
     if (roundParam) {
-      const sched = await fetchJolpica(`/${encodeURIComponent(seasonParam)}.json`)
+      const resolved = await fetchJolpicaSeason(seasonParam, '.json', hasRaces)
+      season = resolved.season
+      const sched = resolved.json
       const races = sched?.MRData?.RaceTable?.Races ?? []
       race = races.find((r: any) => String(r.round) === String(Number(roundParam))) ?? null
       if (!race) {
@@ -140,7 +143,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const meetingsRaw = await fetchMeetings(seasonParam).catch(() => [])
+    const meetingsRaw = await fetchMeetings(season).catch(() => [])
     const meetings = Array.isArray(meetingsRaw) ? meetingsRaw : []
 
     let meeting: any = null
@@ -180,7 +183,7 @@ export async function GET(request: Request) {
       // round + its session schedule so the weekend hub renders (tabs + times,
       // stream), just without live timing.
       const data = {
-        season: seasonParam,
+        season,
         round: roundParam ? Number(roundParam) : null,
         race: normalizeRace(race),
         meeting: null,
@@ -272,7 +275,7 @@ export async function GET(request: Request) {
     }
 
     const data = {
-      season: seasonParam,
+      season,
       round: roundParam ? Number(roundParam) : null,
       race: normalizeRace(race),
       meeting: {

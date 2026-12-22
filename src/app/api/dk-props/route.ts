@@ -118,6 +118,13 @@ export async function POST(request: Request) {
   if (!isAllowedSport(sport)) {
     return invalidParam('sport must be one of NFL, NBA, NHL, MLB')
   }
+  // An undecided playoff opponent: no board can exist, so don't run two scrapers to find out.
+  if (team === 'TBD' || opponent === 'TBD') {
+    return NextResponse.json(
+      { error: 'DK_LINES_NOT_POSTED', message: 'This matchup is not set yet.' },
+      { status: 404 },
+    )
+  }
   const game = { team, opponent, gameDate, sport, ...(gameTime ? { gameTime } : {}) }
   const fresh = body.fresh === true
   const diskMode = dkDiskCacheMode(String(sport), fresh)

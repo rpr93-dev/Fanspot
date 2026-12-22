@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { teams } from '@/data/teams'
 import { F1Badge } from './F1Badge'
 import { F1DriverPortrait, f1TeamColour } from './F1DriverAvatar'
+import { finishLabel } from '@/lib/f1'
 import { f1Driver } from '@/lib/f1Drivers'
 import { EmptyState, ErrorState } from '@/components/feedback'
 
@@ -231,7 +232,7 @@ export function DriverPanel({ code }: { code: string }) {
               return (
                 <li key={r.round}>
                   <Link
-                    href={`/f1/round/${r.round}`}
+                    href={`/f1/round/${r.round}?season=${data.season}`}
                     className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-white/[0.03] transition-colors"
                     prefetch={false}
                   >
@@ -252,7 +253,7 @@ export function DriverPanel({ code }: { code: string }) {
                     </span>
                     {r.points > 0 ? <span className="fs-mono text-xs font-bold text-fs-gold tabular-nums">+{r.points}</span> : null}
                     <span className="fs-mono text-xs text-fs-muted-2 tabular-nums hidden sm:inline w-20 text-right">
-                      {r.grid ? `P${r.grid} → P${r.positionText ?? '–'}` : (r.status ?? '')}
+                      {r.grid ? `${r.grid === '0' ? 'Pit' : `P${r.grid}`} → ${finishLabel(r.positionText)}` : (r.status ?? '')}
                     </span>
                   </Link>
                 </li>

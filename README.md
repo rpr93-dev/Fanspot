@@ -276,9 +276,12 @@ site never keeps a second copy.
   `DEPLOY_WEBHOOK_SECRET` HMAC and runs `scripts/deploy.sh`. A 5-minute
   `deploy.sh --poll` cron is the safety net if a delivery is missed. The script
   fetches both remotes, fast-forwards to the pushed commit, moves
-  `prop-model/.venv` aside, runs `npm ci` when the lockfile changed, builds, and
-  restarts pm2 — rolling back and rebuilding the previous commit if the build
-  fails. Logs: `.deploy/deploy.log`; `GET /fanspot/api/deploy` returns the last
+  `prop-model/.venv` aside, runs `npm ci` when the lockfile changed, builds into
+  `.next-build` while the live `.next` keeps serving, then swaps them and restarts
+  pm2. If a step fails it puts back the previous commit, dependencies and build,
+  and the poll leaves that commit alone for 6 hours (redeliver the webhook or
+  delete `.deploy/failed` to retry sooner). Test: `bash scripts/deploy.test.sh`.
+  Logs: `.deploy/deploy.log`; `GET /fanspot/api/deploy` returns the last
   built SHA (also stored in `.deploy/deployed`).
 
 ## Public URL

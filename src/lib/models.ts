@@ -70,6 +70,11 @@ function postponementPhase(t: RawStatusType): GamePhase | null {
   return null
 }
 
+/** Halftime, intermission or between quarters: the clock is not running, so 0:00 says nothing. */
+function betweenPeriods(t: RawStatusType): boolean {
+  return /halftime|intermission|end[ _]of|end_period/i.test(`${t.name ?? ''} ${t.description ?? ''} ${t.detail ?? ''}`)
+}
+
 /** Seconds (or "12:34"-style string) -> "M:SS" clock. */
 export function formatClock(raw: unknown): string | null {
   if (raw == null || raw === '') return null
@@ -127,7 +132,9 @@ export function normalizeStatus(
     typeof extra?.period === 'number' && Number.isFinite(extra.period) && extra.period >= 1
       ? extra.period
       : null
-  const clock = phase === 'live' ? formatClock(extra?.displayClock) : null
+  // Baseball has no clock (the feed sends 0:00). Without one, labels use shortDetail:
+  // "Halftime", "End of 1st", "Bot 7th".
+  const clock = phase === 'live' && sport !== 'MLB' && !betweenPeriods(t) ? formatClock(extra?.displayClock) : null
   const periodLabel =
     phase === 'live' && sport && period != null
       ? periodLabelFor(sport, period, {
@@ -224,6 +231,8 @@ export interface NormalizedGame {
   /** Regular-season week number; null in preseason and the playoffs. */
   week?: number | null
   seasonType: number | null
+  /** The day is known but the start time is not; `date` then holds a placeholder time. */
+  timeTbd?: boolean
   venueName: string | null
   venueCity: string | null
   broadcast: string | null
@@ -304,6 +313,7 @@ export function normalizeEvent(sport: SportKey, event: any): NormalizedGame | nu
           : null,
     week: regularSeasonWeek(event),
     seasonType,
+    timeTbd: comp.timeValid === false || /\bTBD\b/.test(status.shortDetail),
     venueName: typeof venue.fullName === 'string' ? venue.fullName : null,
     venueCity:
       typeof venue.address?.city === 'string'
@@ -317,6 +327,46 @@ export function normalizeEvent(sport: SportKey, event: any): NormalizedGame | nu
     home: normalizeSide(homeRaw, 'home'),
     odds: normalizeOdds(comp.odds),
   }
+}
+
+/**
+ * Bring a game's scores and status up to date from a /api/box-score payload:
+ * live score, clock and period, and the final result. Never moves a game
+ * backwards, because ESPN's two feeds can disagree for a minute.
+ */
+export function applyBoxScore(game: NormalizedGame, box: any): NormalizedGame {
+  const st = box?.status
+  if (!st || (!st.completed && st.state !== 'in')) return game
+  if (game.status.phase === 'final' && !st.completed) return game
+  const side = (s: TeamSide): TeamSide => {
+    const hit = box.teams?.find((t: any) => (t?.abbreviation ?? '').toUpperCase() === s.abbr.toUpperCase())
+    const score = scoreToNumber(hit?.score)
+    return score == null ? s : { ...s, score, scoreDisplay: scoreToDisplay(hit.score) }
+  }
+  const status = normalizeStatus(st, game.sport, { displayClock: st.displayClock, period: st.period })
+  // A rain delay mid-game stays live here, so the page keeps its stream and keeps polling.
+  if (!st.completed) status.phase = 'live'
+  return { ...game, away: side(game.away), home: side(game.home), status }
+}
+
+const MIN = 60_000
+
+/**
+ * How often an open page should refresh one game: 15 s while live, about once a
+ * minute from ten minutes before the start until it goes live, hourly at most
+ * before that. Null once nothing more can happen.
+ */
+export function gamePollMs(game: Pick<NormalizedGame, 'date' | 'status'> | null, now: number = Date.now()): number | null {
+  if (!game) return null
+  const { phase } = game.status
+  if (phase === 'live') return 15_000
+  if (phase === 'delayed') return MIN
+  if (phase !== 'pre') return null
+  const untilWatch = new Date(game.date).getTime() - now - 10 * MIN
+  if (Number.isNaN(untilWatch)) return 5 * MIN
+  // Hours past its start and still not on: a feed that never updated, not a game about to begin.
+  if (untilWatch < -6 * 60 * MIN) return 30 * MIN
+  return Math.min(Math.max(untilWatch, MIN), 60 * MIN)
 }
 
 /* ------------------------------------------------------------------ */
@@ -440,6 +490,22 @@ export function formatTipoff(iso: string): string {
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
+/** A game's local start time, or "Time TBD" while the league has not set one. */
+export function tipoffLabel(game: Pick<NormalizedGame, 'date' | 'timeTbd'>): string {
+  return game.timeTbd ? 'Time TBD' : formatTipoff(game.date)
+}
+
+/**
+ * "Sun, Jan 10, 1:00 PM", or "Sun, Jan 10, time TBD". An unset time is midnight
+ * Eastern in the feed, so its day is read in Eastern time wherever the reader is.
+ */
+export function startLabel(iso: string, timeTbd: boolean | undefined, timeZone?: string): string {
+  const day = { weekday: 'short', month: 'short', day: 'numeric' } as const
+  return timeTbd
+    ? `${new Date(iso).toLocaleDateString('en-US', { ...day, timeZone: 'America/New_York' })}, time TBD`
+    : new Date(iso).toLocaleString('en-US', { ...day, hour: 'numeric', minute: '2-digit', timeZone })
+}
+
 /* ------------------------------------------------------------------ */
 /* Player                                                              */
 /* ------------------------------------------------------------------ */
@@ -511,7 +577,8 @@ export function attachStoryTeams<T extends { title: string; snippet: string; lea
   for (const t of teams) {
     if (t.sport !== league) continue
     const nick = t.name.split(' ').slice(-1)[0].toLowerCase()
-    if (nick.length > 2 && text.includes(nick)) ids.push(t.id)
+    // Whole words: "nets" is inside "hornets".
+    if (nick.length > 2 && new RegExp(`\\b${nick}\\b`).test(text)) ids.push(t.id)
   }
   void idx
   return { ...story, teamIds: ids }

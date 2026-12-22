@@ -23,7 +23,7 @@ export interface NormalizedPlay {
 }
 
 const HIGHLIGHT_RE =
-  /touchdown|pick-?six|intercept|fumble(?! recovery)|sack|eject|home run|grand slam|walk-?off|goal|hat trick|three-?point|no-?hitter|triple-?double|technical foul|flagrant/i
+  /touchdown|pick-?six|intercept|fumble(?! recovery)|sack|eject|home run|grand slam|walk-?off|\bgoals?\b|hat trick|three-?point|no-?hitter|triple-?double|technical foul|flagrant/i
 
 export function classifyHighlight(text: string, scoring: boolean): boolean {
   if (scoring) return true
@@ -65,14 +65,16 @@ function nflDetail(play: any): string | null {
 
 function fromNflDrives(sport: SportKey, drives: any): NormalizedPlay[] {
   if (!drives || typeof drives !== 'object') return []
-  const out: NormalizedPlay[] = []
+  // Keyed by play id: ESPN lists the drive in progress under `previous` as well.
+  const out = new Map<string, NormalizedPlay>()
   const push = (play: any, possessionAbbr: string | null, key: string) => {
     const text = typeof play?.text === 'string' ? play.text.trim() : ''
     if (!text) return
     const scoring = play?.scoringPlay === true
     const period = periodOf(play)
-    out.push({
-      id: String(play?.id ?? `${key}-${out.length}`),
+    const id = String(play?.id ?? key)
+    out.set(id, {
+      id,
       period,
       periodLabel: periodLabelFor(sport, period),
       clock: clockOf(play),
@@ -94,7 +96,7 @@ function fromNflDrives(sport: SportKey, drives: any): NormalizedPlay[] {
   const cur = drives.current
   const curPoss = typeof cur?.team?.abbreviation === 'string' ? cur.team.abbreviation : null
   if (Array.isArray(cur?.plays)) cur.plays.forEach((p: any, pi: number) => push(p, curPoss, `cur-${pi}`))
-  return out
+  return [...out.values()]
 }
 
 function fromDetails(sport: SportKey, details: any[]): NormalizedPlay[] {

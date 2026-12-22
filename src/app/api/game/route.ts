@@ -36,6 +36,7 @@ function normalizeSummaryEvent(sum: any): any | null {
     seasonType: seasonType != null ? { type: seasonType, id: String(seasonType) } : undefined,
     competitions: [{
       status: comp.status,
+      timeValid: comp.timeValid,
       competitors: (comp.competitors ?? []).map((c: any) => ({
         homeAway: c.homeAway,
         score: c.score ?? '',

@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server'
 import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
 import { isValidSeason } from '@/lib/api-validation'
-import { fetchJolpica } from '@/lib/f1-server'
+import { fetchJolpicaSeason, hasRaces } from '@/lib/f1-server'
 
 /**
- * GET /api/f1/schedule?season=2026
+ * GET /api/f1/schedule?season=2026 (default: the current F1 season)
  *   Jolpica calendar normalized: rounds with circuit, locality, date/time
  *   plus the next upcoming round. Cached 1h (calendars barely move).
  */
@@ -14,17 +14,16 @@ const TTL_MS = 60 * 60_000
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const seasonParam = searchParams.get('season')
-  const season = seasonParam ?? String(new Date().getFullYear())
-  if (!isValidSeason(season)) {
+  if (seasonParam != null && !isValidSeason(seasonParam)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'season must be a 4-digit year' }, { status: 400 })
   }
 
-  const key = `f1:schedule:${season}`
+  const key = `f1:schedule:${seasonParam ?? 'current'}`
   const cached = getCached<any>(key)
   if (cached && isFresh(cached.ts, TTL_MS)) return NextResponse.json(cached.data)
 
   try {
-    const json = await fetchJolpica(`/${encodeURIComponent(season)}.json`)
+    const { season, json } = await fetchJolpicaSeason(seasonParam, '.json', hasRaces)
     const races = json?.MRData?.RaceTable?.Races ?? []
     const now = Date.now()
     const rounds = races.map((r: any) => {

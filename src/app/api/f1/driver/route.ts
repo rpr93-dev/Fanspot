@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
 import { isValidSeason } from '@/lib/api-validation'
-import { fetchJolpica } from '@/lib/f1-server'
+import { fetchJolpica, fetchJolpicaSeason, hasStandings } from '@/lib/f1-server'
 import { F1_TEAM_ABBR } from '@/lib/f1'
 
 /**
@@ -16,27 +16,27 @@ const CODE_RE = /^[A-Z]{3}$/
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const rawCode = (searchParams.get('code') ?? '').toUpperCase()
-  const seasonParam = searchParams.get('season') ?? String(new Date().getFullYear())
+  const seasonParam = searchParams.get('season')
   if (!CODE_RE.test(rawCode)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'code must be a 3-letter driver code' }, { status: 400 })
   }
-  if (!isValidSeason(seasonParam)) {
+  if (seasonParam != null && !isValidSeason(seasonParam)) {
     return NextResponse.json({ error: 'INVALID_PARAM', message: 'season must be a 4-digit year' }, { status: 400 })
   }
 
-  const key = `f1:driver:${seasonParam}:${rawCode}`
+  const key = `f1:driver:${seasonParam ?? 'current'}:${rawCode}`
   const cached = getCached<any>(key)
   if (cached && isFresh(cached.ts, TTL_MS)) return NextResponse.json(cached.data)
 
   try {
     // Jolpica driverIds are slugs (max_verstappen), not 3-letter codes —
     // resolve via standings first, then fetch that driver's race results.
-    const standingsJson = await fetchJolpica(`/${encodeURIComponent(seasonParam)}/driverStandings.json`)
+    const { season, json: standingsJson } = await fetchJolpicaSeason(seasonParam, '/driverStandings.json', hasStandings)
     const dRows = standingsJson?.MRData?.StandingsTable?.StandingsLists?.[0]?.DriverStandings ?? []
     const row = dRows.find((r: any) => (r.Driver?.code ?? '').toUpperCase() === rawCode) ?? null
     const driverId = row?.Driver?.driverId ?? rawCode.toLowerCase()
     const resultsJson = await fetchJolpica(
-      `/${encodeURIComponent(seasonParam)}/drivers/${encodeURIComponent(driverId)}/results.json`,
+      `/${encodeURIComponent(season)}/drivers/${encodeURIComponent(driverId)}/results.json?limit=100`,
     )
     const races = resultsJson?.MRData?.RaceTable?.Races ?? []
 
@@ -62,7 +62,7 @@ export async function GET(request: Request) {
     })
 
     const data = {
-      season: seasonParam,
+      season,
       code: rawCode,
       driver: row
         ? {

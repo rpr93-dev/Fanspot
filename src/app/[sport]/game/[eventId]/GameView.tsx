@@ -19,7 +19,7 @@ import { EmptyState, ErrorState, SkeletonRows } from '@/components/feedback'
 import { useLivePoll } from '@/hooks/useLivePoll'
 import { getEspnAbbr } from '@/lib/sports-api'
 import { multiviewHref } from '@/lib/multiview'
-import { normalizeEvent, normalizeSportKey, type NormalizedGame, type SportKey } from '@/lib/models'
+import { applyBoxScore, gamePollMs, normalizeEvent, normalizeSportKey, startLabel, type NormalizedGame, type SportKey } from '@/lib/models'
 import type { NormalizedPlay } from '@/lib/plays'
 
 type TabId = 'summary' | 'watch' | 'box' | 'plays' | 'teams' | 'model'
@@ -151,42 +151,8 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
     const json = await res.json()
     if (json?.boxScore) {
       setBoxScore(json.boxScore)
-      // Keep header scores/status fresh while live.
-      const st = json.boxScore.status
-      setGame((g) => {
-        if (!g || !st) return g
-        const state = st.completed ? 'final' : st.state === 'in' ? 'live' : g.status.phase
-        if (state === 'live') {
-          const known = (abbr: string) =>
-            json.boxScore.teams?.find((t: any) => (t.abbreviation ?? '').toUpperCase() === abbr.toUpperCase())
-          const patch = (side: typeof g.away) => {
-            const t = known(side.abbr)
-            if (t?.score?.displayValue == null) return side
-            // A real 0 is falsy — only fall back when the value isn't numeric.
-            const parsed = Number(t.score.displayValue)
-            return {
-              ...side,
-              scoreDisplay: String(t.score.displayValue),
-              score: Number.isFinite(parsed) ? parsed : side.score,
-            }
-          }
-          return {
-            ...g,
-            away: patch(g.away),
-            home: patch(g.home),
-            status: {
-              ...g.status,
-              phase: 'live',
-              shortDetail: st.shortDetail ?? g.status.shortDetail,
-              detail: st.detail ?? g.status.detail,
-            },
-          }
-        }
-        if (state === 'final' && g.status.phase !== 'final') {
-          return { ...g, status: { ...g.status, phase: 'final', completed: true } }
-        }
-        return g
-      })
+      // Header score, clock and status follow the box score, through the final whistle.
+      setGame((g) => (g ? applyBoxScore(g, json.boxScore) : g))
     }
   }, [sport, eventId])
 
@@ -249,6 +215,17 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
 
   // Live polling: plays too (server-cached).
   useLivePoll(loadPlays, () => (isLive ? 15_000 : null), [loadPlays, isLive])
+  // The last plays arrive with the final whistle, when polling stops.
+  const wasLiveRef = useRef(false)
+  useEffect(() => {
+    if (isFinal && wasLiveRef.current) void loadPlays()
+    wasLiveRef.current = isLive
+  }, [isFinal, isLive, loadPlays])
+
+  // Until it starts, re-check the game itself so an open preview turns into the
+  // live page on its own. Once live, the box score above takes over.
+  const waiting = game != null && !isLive && gamePollMs(game) != null
+  useLivePoll(loadGame, () => (isLive ? null : gamePollMs(game)), [loadGame, waiting])
 
   const teamsInfo = useMemo(() => {
     if (!game) return { home: null, away: null }
@@ -384,13 +361,7 @@ export function GameView({ sportParam, eventId, rankedSport = null }: { sportPar
   const eventDate = game?.date?.slice(0, 10).replace(/-/g, '')
   const isPreseason = game?.seasonType === 1
   const kickoffLabel = game
-    ? new Date(game.date).toLocaleString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
+    ? startLabel(game.date, game.timeTbd)
     : ''
 
   // Command workspace slots. These reuse the exact components the tabs render

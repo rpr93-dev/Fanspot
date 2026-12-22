@@ -47,7 +47,7 @@ export function selectRecentPlays(plays: NormalizedPlay[] | null, limit = 6): No
   if (recent.some(isBigPlay)) return recent
   const big = selectBigPlays(plays, 1)
   if (big.length === 0) return recent
-  return [...recent.slice(1), big[big.length - 1]]
+  return [big[big.length - 1], ...recent.slice(1)]
 }
 
 export interface ConciseStatRow {

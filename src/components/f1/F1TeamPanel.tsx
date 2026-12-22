@@ -184,7 +184,7 @@ export function F1TeamPanel({ team }: { team: Team; teamColor: string }) {
           <ol className="divide-y divide-fs-line">
             {rounds.map((r) => (
               <li key={r.round}>
-                <Link href={`/f1/round/${r.round}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-white/[0.03]" prefetch={false}>
+                <Link href={`/f1/round/${r.round}${detail?.season ? `?season=${detail.season}` : ''}`} className="flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-white/[0.03]" prefetch={false}>
                   <span className="fs-mono text-fs-muted-2 w-8 shrink-0 tabular-nums">R{r.round}</span>
                   <span className="min-w-0 flex-1">
                     <span className="font-semibold block truncate">{r.name}</span>

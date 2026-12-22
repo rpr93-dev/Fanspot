@@ -1,4 +1,4 @@
-import { SPORT_SLUGS, formatTipoff, type NormalizedGame } from '@/lib/models'
+import { SPORT_SLUGS, tipoffLabel, type NormalizedGame } from '@/lib/models'
 import { sportTheme } from '@/lib/sportTheme'
 import { GameCard, type GameCardPhase } from './GameCard'
 import { teamAccent } from '@/lib/teamColor'
@@ -31,7 +31,7 @@ export function ScoreCard({ game, className = 'w-52 sm:w-56 shrink-0' }: { game:
       href={href}
       meta={game.status.phase === 'live' || !game.weekText ? game.sport : `${game.sport} · ${game.weekText}`}
       phase={game.status.phase as GameCardPhase}
-      statusLabel={game.status.phase === 'pre' ? formatTipoff(game.date) : liveLabel}
+      statusLabel={game.status.phase === 'pre' ? tipoffLabel(game) : liveLabel}
       away={{
         abbr: game.away.abbr,
         name: game.away.name,

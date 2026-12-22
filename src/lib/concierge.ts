@@ -229,15 +229,17 @@ export async function buildConciergeContext(
   if (focusKeys.includes('injuries')) {
     const news = await fetchJson(`/api/news-search?team=${encodeURIComponent(team?.name ?? '')}&sport=${req.sport}`)
     const injuryArticles = news?.articles?.filter((a: any) =>
-      /injured?|injury|out\s+for|sidelined|IR|DTD|questionable|probable/i.test(a.title || a.snippet || '')
+      /injur|out\s+for|sidelined|\bIR\b|\bDTD\b|questionable|\bprobable\b/i.test(`${a.title ?? ''} ${a.snippet ?? ''}`)
     ) ?? []
+    // The prompt looks a section up by the name the reader picked; the two pages use different ones.
+    const area = req.pageType === 'team' ? 'Injuries' : 'Injury Report'
     if (injuryArticles.length > 0) {
-      sections['Injury Report'] = {
+      sections[area] = {
         available: true,
         data: injuryArticles.slice(0, 5),
       }
     } else {
-      sections['Injury Report'] = { available: false, data: null, note: 'No recent injury news' }
+      sections[area] = { available: false, data: null, note: 'No recent injury news' }
     }
   }
 
@@ -293,7 +295,12 @@ export async function buildConciergeContext(
     }
   }
 
-  if (focusKeys.includes('teamStats') || focusKeys.includes('keyMatchups')) {
+  if (focusKeys.includes('recentFormBoth')) {
+    // Our side alone, until the opponent's games are added below.
+    sections['Recent Form (both teams)'] = sections['Recent Form']
+  }
+
+  if (['teamStats', 'keyMatchups', 'recentFormBoth'].some((k) => focusKeys.includes(k))) {
     const schedule = await fetchJson(basePath)
     let oppAbbr: string | null = null
     let gameDate: string | null = null
@@ -364,7 +371,7 @@ export async function buildConciergeContext(
       if (focusKeys.includes('recentFormBoth') && oppCompleted.length > 0) {
         sections['Recent Form (both teams)'] = {
           available: true,
-          data: { opponentRecentForm: oppCompleted },
+          data: { ourRecentForm: sections['Recent Form']?.data ?? null, opponent: oppAbbr, opponentRecentForm: oppCompleted },
         }
       }
     } else {

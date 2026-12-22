@@ -12,7 +12,9 @@ import { EmptyState, ErrorState } from '@/components/feedback'
 import { useLivePoll } from '@/hooks/useLivePoll'
 import {
   SPORT_SLUGS,
-  formatTipoff,
+  tipoffLabel,
+  applyBoxScore,
+  gamePollMs,
   normalizeEvent,
   normalizeSportKey,
   type NormalizedGame,
@@ -243,37 +245,7 @@ function GameTile({
       )
       if (boxRes.ok) {
         const boxJson = await boxRes.json()
-        const bs = boxJson?.boxScore
-        if (bs) {
-          const st = bs.status
-          const phase = st?.completed ? 'final' : st?.state === 'in' ? 'live' : normalized.status.phase
-          const patch = (side: typeof normalized.away) => {
-            const abbr = (side as { abbr?: string }).abbr
-            if (!abbr) return side
-            const hit = (bs.teams ?? []).find(
-              (t: any) => (t.abbreviation ?? '').toUpperCase() === String(abbr).toUpperCase(),
-            )
-            if (!hit || hit.score?.displayValue == null) return side
-            const parsed = Number(hit.score.displayValue)
-            return {
-              ...side,
-              scoreDisplay: String(hit.score.displayValue),
-              score: Number.isFinite(parsed) ? parsed : side.score,
-            }
-          }
-          merged = {
-            ...normalized,
-            away: patch(normalized.away),
-            home: patch(normalized.home),
-            status: {
-              ...normalized.status,
-              phase,
-              completed: !!st?.completed,
-              shortDetail: st?.shortDetail ?? normalized.status.shortDetail,
-              detail: st?.detail ?? normalized.status.detail,
-            },
-          }
-        }
+        merged = applyBoxScore(normalized, boxJson?.boxScore)
       }
     } catch {
       /* header deltas are best-effort; the base game data above stands */
@@ -295,7 +267,7 @@ function GameTile({
     }
   }, [load])
 
-  useLivePoll(load, () => (game?.status.phase === 'live' ? 15_000 : null), [load, game?.status.phase])
+  useLivePoll(load, () => gamePollMs(game), [load, game?.status.phase])
 
   const label = game ? `${game.away.abbr} at ${game.home.abbr}` : `${slot.sport.toUpperCase()} ${slot.eventId}`
   const hubHref = sportKey ? `/${SPORT_SLUGS[sportKey]}/game/${slot.eventId}` : null
@@ -320,7 +292,7 @@ function GameTile({
             <span className="min-w-0 flex-1 flex justify-end">
               <TeamIdentity abbr={game.home.abbr} name={game.home.name} logo={game.home.logo} size="sm" />
             </span>
-            <GameStatusBadge status={game.status} compactLabel={game.status.phase === 'pre' ? formatTipoff(game.date) : undefined} />
+            <GameStatusBadge status={game.status} compactLabel={game.status.phase === 'pre' ? tipoffLabel(game) : undefined} />
           </div>
         )
       }

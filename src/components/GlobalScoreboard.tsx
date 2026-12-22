@@ -23,6 +23,7 @@ const LEAGUE_ORDER: SportKey[] = ['NFL', 'NBA', 'NHL', 'MLB']
 interface MultiResponse {
   date: string
   leagues: Record<string, NormalizedGame[]>
+  errors?: Record<string, string>
 }
 
 function gamesOf(data: MultiResponse | null, sport: SportKey): NormalizedGame[] {
@@ -59,6 +60,7 @@ export function GlobalScoreboard({
   const dateRef = useRef(dateKey)
   dateRef.current = dateKey
   const sportsKey = sports.join(',')
+  const anyLive = SPORT_KEYS.some((s) => gamesOf(data, s).some((g) => g.status.phase === 'live'))
 
   const load = useCallback(async () => {
     const key = dateRef.current
@@ -70,6 +72,8 @@ export function GlobalScoreboard({
       const json = (await res.json()) as MultiResponse
       // Drop stale responses from an in-flight date change.
       if (dateRef.current !== key) return
+      // Every league failed: that is an outage, not a day without games.
+      if (sports.length > 0 && sports.every((s) => json.errors?.[s])) throw new Error('the score feed is not answering')
       setData(json)
       setError(null)
     } catch (err) {
@@ -84,12 +88,13 @@ export function GlobalScoreboard({
   useLivePoll(
     load,
     () => {
-      if (dateRef.current !== todayKey()) return null
       const d = dataRef.current
       if (!d) return 30_000
       const games = SPORT_KEYS.flatMap((s) => gamesOf(d, s))
       const now = Date.now()
       if (games.some((g) => g.status.phase === 'live')) return 30_000
+      // Another day's board only changes while one of its games is still on.
+      if (dateRef.current !== todayKey()) return null
       if (
         games.some((g) => {
           const t = new Date(g.date).getTime()
@@ -100,7 +105,8 @@ export function GlobalScoreboard({
       }
       return 5 * 60_000
     },
-    [load],
+    // `anyLive` restarts a loop that stopped, or shortens one waiting on a slow tick.
+    [load, dateKey === todayKey(), anyLive],
   )
 
   const pickDate = (key: string) => {

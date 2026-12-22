@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { checkRateLimit, rateLimitClientKey, resetRateLimits, RATE_LIMIT_ERR } from '@/lib/rate-limit'
+import { checkRateLimit, rateLimitClientKey, rateLimitSize, resetRateLimits, RATE_LIMIT_ERR } from '@/lib/rate-limit'
 
 function request(ip: string): Request {
   return new Request('http://localhost/api/prop-model', {
@@ -56,6 +56,20 @@ describe('per-IP token bucket', () => {
       expect(checkRateLimit(req, 'refill', LIMITS)).not.toBe(null)
       vi.advanceTimersByTime(12000) // 5/min -> 0.083 tokens/sec -> ~1 token in 12s
       expect(checkRateLimit(req, 'refill', LIMITS)).toBe(null)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('forgets clients that went quiet, but not one still being limited', () => {
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 50; i++) checkRateLimit(request(`1.1.1.${i}`), 'quiet', LIMITS)
+      vi.advanceTimersByTime(4 * 60_000)
+      for (let i = 0; i < 7; i++) checkRateLimit(request('2.2.2.2'), 'busy', LIMITS)
+      vi.advanceTimersByTime(90_000)
+      checkRateLimit(request('3.3.3.3'), 'busy', LIMITS)
+      expect(rateLimitSize()).toBe(2)
     } finally {
       vi.useRealTimers()
     }

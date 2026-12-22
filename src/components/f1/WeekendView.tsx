@@ -97,8 +97,8 @@ export function WeekendView({
   useEffect(() => {
     let cancelled = false
     setError(false)
-    const yr = season ?? String(new Date().getFullYear())
-    apiFetch(`/api/f1/weekend?season=${encodeURIComponent(yr)}&round=${encodeURIComponent(round)}`)
+    // No season: the API picks the current one (which is not always this calendar year).
+    apiFetch(`/api/f1/weekend?${season ? `season=${encodeURIComponent(season)}&` : ''}round=${encodeURIComponent(round)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Weekend ${r.status}`))))
       .then((j) => {
         if (!cancelled) setData(j)
@@ -159,7 +159,7 @@ export function WeekendView({
     setActiveKey(key)
     const picked = ordered.find((s) => s.key === key)
     if (!picked) return
-    router.replace(`/f1/round/${round}?session=${sessionSlug(picked.name)}`, { scroll: false })
+    router.replace(`/f1/round/${round}?${season ? `season=${season}&` : ''}session=${sessionSlug(picked.name)}`, { scroll: false })
   }
 
   const activeRaw = ordered.find((s) => s.key === activeKey) ?? null

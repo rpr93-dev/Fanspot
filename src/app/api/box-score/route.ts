@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server'
 import { espnSportMap } from '@/lib/providers/espn'
 import { invalidParam, isKnownEspnSport, isValidEventId } from '@/lib/api-validation'
 import { extractLastPlay } from '@/lib/lastPlay'
-import { espnFetch } from '@/lib/espn-fetch'
+import { fetchGameSummary } from '@/lib/gameSummary'
+import { getCached, setCached, isFresh } from '@/lib/cache/cacheService'
+import { TTL } from '@/lib/cache/ttl'
+
+const FINAL_HEADERS = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' }
 
 const reservedKeys = new Set(['athlete', 'stats', 'statistics', 'displayValue', 'value', 'team', 'id', 'uid', 'guid', 'type', 'slug', 'sequence'])
 
@@ -151,22 +155,20 @@ export async function GET(request: Request) {
   }
 
   try {
-    const fetchSummary = async (): Promise<any | null> => {
-      let res = await espnFetch(`https://site.api.espn.com/apis/site/v2/sports/${espnPath}/summary?event=${encodeURIComponent(eventId)}`,
-        { signal: AbortSignal.timeout(15000) }
-      )
-      if (!res.ok && sport.toUpperCase() === 'NBA') {
-        // Fallback: Summer League games live under nba-summer path
-        const slPath = 'basketball/nba-summer'
-        res = await espnFetch(`https://site.api.espn.com/apis/site/v2/sports/${slPath}/summary?event=${encodeURIComponent(eventId)}`,
-          { signal: AbortSignal.timeout(15000) }
-        )
+    const cacheKey = `box-score:${sport.toUpperCase()}:${eventId}`
+    const peek = getCached<any>(cacheKey)
+    if (peek && isFresh(peek.ts, TTL.BOX_SCORE)) return NextResponse.json(peek.data, { headers: FINAL_HEADERS })
+
+    const fetchSummary = async (fresh: boolean): Promise<any | null> => {
+      const isNba = sport.toUpperCase() === 'NBA'
+      try {
+        const summary = await fetchGameSummary(espnPath, eventId, fresh)
+        if (summary || !isNba) return summary
+      } catch (err) {
+        if (!isNba) throw err
       }
-      if (!res.ok) {
-        console.error(`[box-score] ESPN API error ${res.status} for sport=${sport} event=${eventId}`)
-        return null
-      }
-      return res.json()
+      // Summer League games live under the nba-summer path.
+      return fetchGameSummary('basketball/nba-summer', eventId, fresh)
     }
 
     // ESPN occasionally serves a thin summary (no teams/players yet) for games
@@ -175,7 +177,7 @@ export async function GET(request: Request) {
     let statusType: any = null
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await new Promise((r) => setTimeout(r, 600))
-      data = await fetchSummary()
+      data = await fetchSummary(attempt > 0)
       if (!data) break
       statusType = data?.header?.competitions?.[0]?.status?.type ?? null
       const started = statusType?.state === 'in' || statusType?.completed === true
@@ -186,7 +188,7 @@ export async function GET(request: Request) {
       if (!started || (teamsPresent && playersPresent)) break
     }
     if (!data) {
-      return NextResponse.json({ error: 'ESPN_ERROR', message: 'ESPN request failed' }, { status: 502 })
+      return NextResponse.json({ error: 'GAME_NOT_FOUND', message: 'Game not found' }, { status: 404 })
     }
 
     const boxscore = data?.boxscore
@@ -326,10 +328,11 @@ export async function GET(request: Request) {
       console.error('[box-score] Partial extraction error:', e)
     }
 
-    const status = data?.header?.competitions?.[0]?.status?.type
+    const gameStatus = data?.header?.competitions?.[0]?.status
+    const status = gameStatus?.type
     const lastPlay = extractLastPlay(data)
 
-    return NextResponse.json({
+    const payload = {
       boxScore: {
         teams,
         playerStats,
@@ -341,12 +344,18 @@ export async function GET(request: Request) {
               description: status.description,
               detail: status.detail,
               shortDetail: status.shortDetail,
+              displayClock: gameStatus.displayClock,
+              period: gameStatus.period,
             }
           : null,
       },
-    }, { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } })
+    }
+    // Only a complete final is worth keeping; everything else may still change.
+    const settled = status?.completed === true && playerStats.some((t) => t.categories.length > 0)
+    if (settled) setCached(cacheKey, payload)
+    return NextResponse.json(payload, { headers: settled ? FINAL_HEADERS : { 'Cache-Control': 'public, s-maxage=5' } })
   } catch (err) {
-    console.error('[box-score] request failed:', err)
-    return NextResponse.json({ error: 'BOX_SCORE_UNAVAILABLE', message: 'Unable to load box score' }, { status: 500 })
+    console.error(`[box-score] ${sport} ${eventId} failed:`, err)
+    return NextResponse.json({ error: 'BOX_SCORE_UNAVAILABLE', message: 'Unable to load box score' }, { status: 502 })
   }
 }

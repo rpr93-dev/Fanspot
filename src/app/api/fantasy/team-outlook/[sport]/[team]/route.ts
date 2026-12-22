@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { SUPPORTED_SPORTS, isFantasySportLive } from '@/lib/providers/fantasy-constants'
+import { findFanspotTeam } from '@/lib/models'
 import { nflSeasonUnderway, nflSeasonYear } from '@/lib/season-types'
 import { buildUnifiedDatabase, unifiedToFantasyPlayerEnriched } from '@/lib/fantasy/unified-db'
 import { buildPlayerOutlook, formatProjStats } from '@/lib/fantasy/steal-engine'
@@ -36,6 +37,9 @@ export async function GET(
     }
 
     if (lowerSport === 'nba') return await nbaTeamOutlook(req, teamAbbr)
+    if (!findFanspotTeam('NFL', teamAbbr)) {
+      return NextResponse.json({ error: 'team-not-found', message: `No NFL team ${teamAbbr}.` }, { status: 404 })
+    }
 
     const seasonParam = req.nextUrl.searchParams.get('season')
     const season = seasonParam ? parseInt(seasonParam, 10) : nflSeasonYear()

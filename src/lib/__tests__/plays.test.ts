@@ -19,9 +19,9 @@ describe('normalizePlays (NFL drives)', () => {
     const plays = normalizePlays('NFL', {
       drives: {
         previous: [
-          { team: { abbreviation: 'KC' }, plays: [nflPlay('First'), nflPlay('Second')] },
+          { team: { abbreviation: 'KC' }, plays: [nflPlay('First', { id: '1' }), nflPlay('Second', { id: '2' })] },
         ],
-        current: { team: { abbreviation: 'BUF' }, plays: [nflPlay('Latest', { team: { abbreviation: 'BUF' } })] },
+        current: { team: { abbreviation: 'BUF' }, plays: [nflPlay('Latest', { id: '3', team: { abbreviation: 'BUF' } })] },
       },
     })
     expect(plays.map((p) => p.text)).toEqual(['First', 'Second', 'Latest'])
@@ -32,6 +32,18 @@ describe('normalizePlays (NFL drives)', () => {
     expect(plays[0].detail).toBe('2nd & 7 · KC 27')
   })
 
+  it('lists the drive in progress once, though ESPN repeats it under previous', () => {
+    const drive = { team: { abbreviation: 'KC' }, plays: [nflPlay('A', { id: '1' }), nflPlay('B', { id: '2' })] }
+    const plays = normalizePlays('NFL', { drives: { previous: [drive], current: { ...drive, plays: [...drive.plays, nflPlay('C', { id: '3' })] } } })
+    expect(plays.map((p) => p.text)).toEqual(['A', 'B', 'C'])
+  })
+
+  it('a goalie is not a goal', () => {
+    expect(classifyHighlight('Goalie Stopped', false)).toBe(false)
+    expect(classifyHighlight('Goaltending violation', false)).toBe(false)
+    expect(classifyHighlight('Goal by Sebastian Aho', false)).toBe(true)
+  })
+
   it('flags scoring plays and big moments', () => {
     const plays = normalizePlays('NFL', {
       drives: {
@@ -39,9 +51,9 @@ describe('normalizePlays (NFL drives)', () => {
         current: {
           team: { abbreviation: 'KC' },
           plays: [
-            nflPlay('Patrick Mahomes pass complete to Travis Kelce for 25 yds for a TD', { scoringPlay: true }),
-            nflPlay('Josh Allen pass intercepted by Trent McDuffie'),
-            nflPlay('Incomplete pass'),
+            nflPlay('Patrick Mahomes pass complete to Travis Kelce for 25 yds for a TD', { id: '1', scoringPlay: true }),
+            nflPlay('Josh Allen pass intercepted by Trent McDuffie', { id: '2' }),
+            nflPlay('Incomplete pass', { id: '3' }),
           ],
         },
       },
