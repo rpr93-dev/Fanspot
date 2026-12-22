@@ -5,12 +5,12 @@ import { TTL } from '@/lib/cache/ttl'
 import { invalidParam, isKnownEspnSport, isValidEventId } from '@/lib/api-validation'
 import { normalizeSportKey } from '@/lib/models'
 import { normalizePlays } from '@/lib/plays'
-import { espnFetch } from '@/lib/espn-fetch'
+import { fetchGameSummary } from '@/lib/gameSummary'
 
 /**
  * Normalized play-by-play for a game. Empty list when the provider carries
  * no usable play data (pre-game, unsupported shape) — the client hides the
- * Plays tab. Live games cache briefly; finals cache long.
+ * Plays tab. Finals are cached; live games share one short-held ESPN summary.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -29,27 +29,16 @@ export async function GET(request: Request) {
   const sport = normalizeSportKey(sportParam)!
   const espnPath = espnSportMap[sport]
 
+  const headers = { 'Cache-Control': 'public, s-maxage=5' }
   const key = `plays:${sport}:${eventId}`
   try {
-    const res = await espnFetch(`https://site.api.espn.com/apis/site/v2/sports/${espnPath}/summary?event=${encodeURIComponent(eventId)}`,
-      { signal: AbortSignal.timeout(15000) },
-    )
-    if (!res.ok) {
-      if (res.status === 404) {
-        return NextResponse.json({ eventId, sport, plays: [], status: null })
-      }
-      throw new Error(`ESPN summary error ${res.status}`)
-    }
-    const summary = await res.json()
-    const statusType = summary?.header?.competitions?.[0]?.status?.type ?? null
-    const isLive = statusType?.state === 'in'
-
+    // Only finished games are kept here; live ones share the held summary.
     const peek = getCached<any>(key)
-    if (peek && isFresh(peek.ts, isLive ? TTL.LIVE_SCORE : TTL.BOX_SCORE)) {
-      return NextResponse.json(peek.data, {
-        headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' },
-      })
-    }
+    if (peek && isFresh(peek.ts, TTL.BOX_SCORE)) return NextResponse.json(peek.data, { headers })
+
+    const summary = await fetchGameSummary(espnPath, eventId)
+    if (!summary) return NextResponse.json({ eventId, sport, plays: [], status: null })
+    const statusType = summary?.header?.competitions?.[0]?.status?.type ?? null
 
     const plays = normalizePlays(sport, summary)
     const payload = {
@@ -60,11 +49,8 @@ export async function GET(request: Request) {
         ? { state: statusType.state, completed: statusType.completed, shortDetail: statusType.shortDetail }
         : null,
     }
-    // Don't pin empty pre-game results: the first whistle should flip the tab on.
-    if (plays.length > 0 || statusType?.completed) setCached(key, payload)
-    return NextResponse.json(payload, {
-      headers: { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' },
-    })
+    if (plays.length > 0 && statusType?.completed) setCached(key, payload)
+    return NextResponse.json(payload, { headers })
   } catch (err) {
     console.error('[plays] request failed:', err)
     return NextResponse.json({ error: 'PLAYS_UNAVAILABLE', message: 'Unable to load play-by-play' }, { status: 500 })
