@@ -168,7 +168,7 @@ function RelatedStories({ name }: { name: string }) {
   )
 }
 
-export function PlayerView({ sportParam, playerId }: { sportParam: string; playerId: string }) {
+export function PlayerView({ sportParam, playerId, nextGen }: { sportParam: string; playerId: string; nextGen?: React.ReactNode }) {
   const sport = normalizeSportKey(sportParam)
   const config = sport ? sportConfig[sport] : undefined
 
@@ -409,6 +409,8 @@ export function PlayerView({ sportParam, playerId }: { sportParam: string; playe
 
               </div>
               <aside className="lg:col-span-5 min-w-0 space-y-6">
+
+            {nextGen}
 
             {/* Career totals (separate section only when a season is also shown) */}
             {data.season && data.careerSums.range && Object.keys(data.careerSums.sums).length > 0 && (
